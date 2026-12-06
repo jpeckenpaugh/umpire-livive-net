@@ -220,7 +220,7 @@ adapter-level golden test.
 - Signed sandbox/witness.
 - ARM guest/Linux integration or cross-toolchain.
 - 9P, storage, side-cars, remote broker.
-- Animation, timers, B05.
+- Animation/timers (RPS-0 is input/event only).
 - Anticheat/remote authority.
 - Performance claims.
 
