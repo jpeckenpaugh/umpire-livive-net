@@ -48,7 +48,7 @@ the oracle.
 ## CLI
 
 `--journal` writes to **stderr**; stdout stays the canonical event stream.
-`--level` filters the journal.
+`--level` filters the journal. Or use `make journal SCENARIO=negative LEVEL=warn`.
 
 ```sh
 # Events on stdout, journal on stderr

@@ -37,12 +37,10 @@ the events it receives.
 From the repository root:
 
 ```sh
-cargo build -p umpire-wasm --release --target wasm32-unknown-unknown
-cp target/wasm32-unknown-unknown/release/umpire_wasm.wasm web/
-python3 -m http.server 8000 --directory web
+make serve            # builds wasm, copies it to web/, serves on PORT=8000
 ```
 
-Then open <http://localhost:8000/>.
+Then open <http://localhost:8000/>. Override the port with `make serve PORT=8080`.
 
 `web/umpire.wasm` is a build artifact and is intentionally not committed. If
 the page reports a fetch failure, the copy step above was skipped.

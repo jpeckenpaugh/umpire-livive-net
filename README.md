@@ -10,21 +10,17 @@ The rules own the game; clients only play.
 
 ## Quick start
 
+Everything runs through the `Makefile`; `make help` lists the targets.
+
 ```sh
-# Authority + native host tests
-cargo test
-
-# Human-readable match
-cargo run -p umpire-cli -- --seed 42 --moves R,P,S,R,P
-
-# Canonical JSONL oracle
-cargo run -p umpire-cli -- --scenario scenarios/basic.jsonl --json
-
-# Introspection: retained event journal with info/warn labels (never hashed)
-cargo run -p umpire-cli -- --scenario scenarios/negative.jsonl --journal --level warn
-
-# Full conformance matrix (native, wasm/Node, Python, replay, journal)
-./scripts/conformance.sh
+make check                    # fmt check + tests + 28-check conformance
+make play                     # human-readable match (SEED/MOVES)
+make events SCENARIO=basic    # canonical JSONL oracle
+make journal SCENARIO=negative LEVEL=warn   # introspection (stderr)
+make node SCENARIO=basic      # wasm/Node host
+make python SCENARIO=basic    # Python host
+make snapshot                 # snapshot -> reset -> restore round-trip
+make serve                    # build wasm and serve web/ on PORT
 ```
 
 Expected for `basic`: hash `0x48f2082f6ae60e09`.
@@ -49,6 +45,7 @@ clients/sh/  shell host    thin CLI wrapper
 scenarios/   intent transcripts (JSONL)
 expected/    oracle events + hash produced by the core
 scripts/     conformance matrix
+Makefile     common commands (`make help`)
 ```
 
 The authority has no I/O, no wall clock, and no ambient randomness. Clients

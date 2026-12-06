@@ -67,6 +67,7 @@ clients/
 scenarios/                 intent transcripts
 expected/                  oracle events + hashes
 scripts/                   conformance matrix
+Makefile                   common commands (`make help`)
 docs/                      DESIGN, ABI, JOURNAL, CONTEXT
 ```
 

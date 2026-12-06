@@ -29,6 +29,5 @@ an event hash.
 Generate with:
 
 ```sh
-./target/debug/umpire-cli --scenario scenarios/basic.jsonl --json \
-    > expected/basic.events
+make events SCENARIO=basic > expected/basic.events
 ```
