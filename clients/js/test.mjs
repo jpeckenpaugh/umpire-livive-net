@@ -89,13 +89,58 @@ async function main() {
     );
   }
 
+  // The journal must hold the same events, in the same order, as the emitted
+  // event stream. Its final event is `match_over`, whose hash must agree with
+  // the oracle hash line.
+  const journalLines = umpire.journal();
+  let journalEvents;
+  try {
+    journalEvents = journalLines.map((line) => JSON.parse(line).event);
+  } catch (err) {
+    failures += 1;
+    process.stderr.write(`test.mjs: journal is not JSONL: ${err.message}\n`);
+    journalEvents = [];
+  }
+
+  if (journalEvents.length !== events.length) {
+    failures += 1;
+    process.stderr.write(
+      `test.mjs: journal has ${journalEvents.length} entries, expected ${events.length}\n`,
+    );
+  } else {
+    for (let i = 0; i < events.length; i += 1) {
+      const emitted = JSON.stringify(JSON.parse(events[i]));
+      const journaled = JSON.stringify(journalEvents[i]);
+      if (emitted !== journaled) {
+        failures += 1;
+        process.stderr.write(
+          `test.mjs: journal entry ${i} differs from emitted event\n` +
+            `  journal=${journaled}\n  emitted=${emitted}\n`,
+        );
+        break;
+      }
+    }
+  }
+
+  const journalHashEvent = journalEvents[journalEvents.length - 1];
+  const journalHash =
+    journalHashEvent && journalHashEvent.event === "match_over"
+      ? journalHashEvent.hash
+      : null;
+  if (journalHash !== wantedHash) {
+    failures += 1;
+    process.stderr.write(
+      `test.mjs: journal match_over hash ${journalHash}, expected ${wantedHash}\n`,
+    );
+  }
+
   if (failures > 0) {
     process.stderr.write(`test.mjs: FAIL (${failures} check(s))\n`);
     return 1;
   }
 
   process.stdout.write(
-    `test.mjs: OK — ${events.length} events, hash ${hash}\n`,
+    `test.mjs: OK — ${events.length} events, hash ${hash}, journal ${journalLines.length} entries\n`,
   );
   return 0;
 }

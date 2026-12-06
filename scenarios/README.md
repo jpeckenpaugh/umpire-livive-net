@@ -15,6 +15,13 @@ For every `scenarios/<name>.jsonl`:
 identical events/hashes; `diverging` uses a different seed and must differ.
 `negative` covers `no_match`, `invalid_move`, and `match_over` rejections.
 
+`umpire-cli --scenario <path> --journal` additionally prints the retained
+journal (oldest first) as `{"seq":N,"level":"info|warn|diag","event":{...}}`
+wrapper lines after the normal output. `--level <info|warn|diag>` filters those
+lines to a single level (case-insensitive; an unknown level is a usage error).
+The journal is observer-only: it is never folded into the commitment, so
+adding or clearing journal entries never changes an event hash.
+
 Generate with:
 
 ```sh

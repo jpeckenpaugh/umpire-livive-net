@@ -41,6 +41,16 @@ def parse_args(argv):
         action="store_true",
         help="pass --manifest through to the CLI",
     )
+    parser.add_argument(
+        "--journal",
+        action="store_true",
+        help="pass --journal through to the CLI (print journal wrapper lines)",
+    )
+    parser.add_argument(
+        "--level",
+        choices=("info", "warn", "diag"),
+        help="pass --level through to the CLI (filters --journal output)",
+    )
     args = parser.parse_args(argv)
 
     if not args.scenario and not args.manifest:
@@ -56,7 +66,28 @@ def build_command(args):
         cmd.extend(["--scenario", args.scenario, "--json"])
     if args.manifest:
         cmd.append("--manifest")
+    if args.journal:
+        cmd.append("--journal")
+    if args.level:
+        cmd.extend(["--level", args.level])
     return cmd
+
+
+def split_events(output):
+    """Return the event JSONL prefix of `output`.
+
+    With --journal the CLI appends wrapper lines (`{"seq":...}`) after the
+    canonical event stream. Oracle comparison only covers the event prefix so
+    `--expected` keeps working alongside `--journal`.
+    """
+    marker = b'{"seq":'
+    if not output.startswith(marker):
+        index = output.find(b"\n" + marker)
+        if index >= 0:
+            return output[: index + 1]
+    else:
+        return b""
+    return output
 
 
 def extract_hash(data):
@@ -120,7 +151,8 @@ def main(argv=None):
         sys.stderr.write("run.py: note: CLI reported rejected intent(s) (status 3)\n")
 
     output = completed.stdout
-    actual_hash = extract_hash(output)
+    event_output = split_events(output) if args.journal else output
+    actual_hash = extract_hash(event_output)
 
     if output and not output.endswith(b"\n"):
         sys.stderr.write("run.py: warning: CLI output does not end with a newline\n")
@@ -133,8 +165,8 @@ def main(argv=None):
             sys.stderr.write(f"run.py: cannot read expected file {expected_path}: {exc}\n")
             return 2
 
-        if output != expected:
-            offset = first_difference(output, expected)
+        if event_output != expected:
+            offset = first_difference(event_output, expected)
             sys.stderr.write(
                 f"run.py: event stream differs from {expected_path} "
                 f"(first difference at byte {offset})\n"

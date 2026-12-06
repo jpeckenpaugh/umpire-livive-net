@@ -2,7 +2,7 @@
 //!
 //! Exposes the authority over fixed static buffers. See `docs/ABI.md` for the
 //! exported surface. This crate is an adapter only: all rules, parsing, event
-//! encoding, and hashing live in `umpire-core`.
+//! encoding, hashing, and journaling live in `umpire-core`.
 //!
 //! # Snapshot format
 //!
@@ -10,13 +10,16 @@
 //! order, no whitespace:
 //!
 //! ```text
-//! {"phase":"playing","round":2,"rounds":5,"seed":42,"wins":1,"losses":0,"draws":0,"commitment":"0x0123456789abcdef","moves_this_round":0}
+//! {"phase":"playing","round":2,"rounds":5,"seed":42,"wins":1,"losses":0,"draws":0,"commitment":"0x0123456789abcdef","moves_this_round":0,"journal":{"next_seq":5,"dropped":0,"entries":[{"event":"match_started","seed":42,"rounds":5}]}}
 //! ```
 //!
 //! - `phase` is `idle`, `playing`, or `match_over`.
 //! - `commitment` is lowercase `0x` + 16 zero-padded hex digits.
+//! - `journal.entries` is oldest → newest and holds at most `JOURNAL_CAP`.
 //! - `umpire_restore` accepts keys in any order, tolerates JSON whitespace, and
-//!   requires every field exactly once with no unknown keys. A malformed or
+//!   requires every state field exactly once with no unknown keys. The optional
+//!   `journal` object (v2) is parsed into a temporary authority; a missing
+//!   `journal` key restores a v1 snapshot with an empty journal. A malformed or
 //!   incomplete snapshot returns `-3` and leaves the authority untouched.
 
 #![no_std]
@@ -26,7 +29,10 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {}
 }
 
-use umpire_core::{parse_intent, write_event_json, Event, ParseError, Phase, RejectReason, State};
+use umpire_core::{
+    parse_event, parse_intent, write_event_json, write_journal_line, Authority, Event,
+    EventJournal, ParseError, Phase, RejectReason, State, JOURNAL_CAP,
+};
 
 const IN_CAP: usize = 4096;
 const OUT_CAP: usize = 8192;
@@ -34,7 +40,7 @@ const OUT_CAP: usize = 8192;
 static mut IN_BUF: [u8; IN_CAP] = [0; IN_CAP];
 static mut OUT_BUF: [u8; OUT_CAP] = [0; OUT_CAP];
 static mut OUT_LEN: usize = 0;
-static mut STATE: State = State::new();
+static mut AUTHORITY: Authority = Authority::new();
 
 /// Build provenance, injected by `build.rs`. Shape: `commit=… rustc=… target=…
 /// profile=…`.
@@ -45,7 +51,8 @@ const PROVENANCE: &str = env!("UMPIRE_PROVENANCE");
 //
 // wasm32 is single-threaded; each export is a complete critical section. Using
 // `addr_of!`/`addr_of_mut!` avoids creating references to `static mut` items,
-// which the compiler lints against.
+// which the compiler lints against. `Authority` is `Copy`, so exports read a
+// value copy, mutate it, and write it back.
 // ---------------------------------------------------------------------------
 
 #[inline]
@@ -61,16 +68,16 @@ fn out_slice_mut() -> &'static mut [u8] {
 }
 
 #[inline]
-fn state() -> State {
-    // SAFETY: `State` is `Copy`; single-threaded.
-    unsafe { *core::ptr::addr_of!(STATE) }
+fn authority() -> Authority {
+    // SAFETY: `Authority` is `Copy`; single-threaded.
+    unsafe { *core::ptr::addr_of!(AUTHORITY) }
 }
 
 #[inline]
-fn set_state(next: State) {
+fn set_authority(next: Authority) {
     // SAFETY: single-threaded write of a `Copy` value.
     unsafe {
-        *core::ptr::addr_of_mut!(STATE) = next;
+        *core::ptr::addr_of_mut!(AUTHORITY) = next;
     }
 }
 
@@ -159,7 +166,8 @@ pub extern "C" fn umpire_out_len() -> u32 {
 /// output buffer, or a negative error code.
 ///
 /// Parse errors are reported as a canonical `rejected` event line at the
-/// adapter boundary; they never panic and never mutate state.
+/// adapter boundary; they never panic and never mutate game state. The
+/// rejection is recorded in the journal so introspection sees it too.
 #[no_mangle]
 pub extern "C" fn umpire_submit(len: u32) -> i32 {
     let len = len as usize;
@@ -176,14 +184,18 @@ pub extern "C" fn umpire_submit(len: u32) -> i32 {
                 ParseError::BadRounds => RejectReason::BadRounds,
                 _ => RejectReason::InvalidMove,
             };
-            return write_single_event(Event::Rejected { reason });
+            let event = Event::Rejected { reason };
+            let mut auth = authority();
+            auth.record(event);
+            set_authority(auth);
+            return write_single_event(event);
         }
     };
 
     let log = {
-        let mut next = state();
-        let log = next.apply(intent);
-        set_state(next);
+        let mut auth = authority();
+        let log = auth.apply(intent);
+        set_authority(auth);
         log
     };
 
@@ -209,10 +221,12 @@ pub extern "C" fn umpire_submit(len: u32) -> i32 {
     pos as i32
 }
 
-/// Reset the authority to idle.
+/// Reset the authority to idle (game state and journal).
 #[no_mangle]
 pub extern "C" fn umpire_reset() {
-    set_state(State::new());
+    let mut auth = authority();
+    auth.reset();
+    set_authority(auth);
     set_out_len(0);
 }
 
@@ -238,21 +252,26 @@ pub extern "C" fn umpire_doc(kind: u32) -> i32 {
     bytes.len() as i32
 }
 
-/// Write a snapshot to the output buffer; returns its length.
+/// Write a snapshot (v2, including the journal) to the output buffer; returns
+/// its length.
 #[no_mangle]
 pub extern "C" fn umpire_snapshot() -> i32 {
-    let state = state();
+    use core::fmt::Write as _;
+
+    let auth = authority();
+    let state = auth.state();
+    let journal = auth.journal();
     let phase = phase_str(state.phase);
 
     let out = out_slice_mut();
     let mut writer = SliceWriter::new(out);
-    let result = {
-        use core::fmt::Write as _;
+    let result = (|| -> core::fmt::Result {
         write!(
             writer,
             "{{\"phase\":\"{}\",\"round\":{},\"rounds\":{},\"seed\":{},\
              \"wins\":{},\"losses\":{},\"draws\":{},\
-             \"commitment\":\"0x{:016x}\",\"moves_this_round\":{}}}",
+             \"commitment\":\"0x{:016x}\",\"moves_this_round\":{},\
+             \"journal\":{{\"next_seq\":{},\"dropped\":{},\"entries\":[",
             phase,
             state.round,
             state.rounds,
@@ -261,9 +280,24 @@ pub extern "C" fn umpire_snapshot() -> i32 {
             state.losses,
             state.draws,
             state.commitment,
-            state.moves_this_round
-        )
-    };
+            state.moves_this_round,
+            journal.next_seq(),
+            journal.dropped()
+        )?;
+
+        let mut first = true;
+        for entry in journal.iter() {
+            if !first {
+                writer.write_str(",")?;
+            }
+            first = false;
+            let mut buf = [0u8; 256];
+            let len = write_event_json(&mut buf, entry.event).ok_or(core::fmt::Error)?;
+            let text = core::str::from_utf8(&buf[..len]).map_err(|_| core::fmt::Error)?;
+            writer.write_str(text)?;
+        }
+        writer.write_str("]}}")
+    })();
 
     match result {
         Ok(()) => {
@@ -280,6 +314,9 @@ pub extern "C" fn umpire_snapshot() -> i32 {
 
 /// Restore a snapshot from the input buffer. Returns 0 on success, negative on
 /// error (`-1` bad length, `-3` malformed snapshot).
+///
+/// The snapshot is parsed into a temporary authority first, so a failed restore
+/// leaves the live authority byte-identical.
 #[no_mangle]
 pub extern "C" fn umpire_restore(len: u32) -> i32 {
     let len = len as usize;
@@ -288,11 +325,55 @@ pub extern "C" fn umpire_restore(len: u32) -> i32 {
     }
     match parse_snapshot(&in_slice(len)) {
         Some(next) => {
-            set_state(next);
+            set_authority(next);
             0
         }
         None => -3,
     }
+}
+
+/// Write all retained journal entries, oldest → newest, one wrapper line each
+/// (with a trailing LF). Returns bytes written, or `-4` on overflow.
+#[no_mangle]
+pub extern "C" fn umpire_journal() -> i32 {
+    let auth = authority();
+    let journal = auth.journal();
+    let out = out_slice_mut();
+    let mut pos = 0usize;
+    for entry in journal.iter() {
+        let end = match write_journal_line(&mut out[pos..], entry) {
+            Some(n) => pos + n,
+            None => {
+                set_out_len(0);
+                return -4;
+            }
+        };
+        if end >= OUT_CAP {
+            set_out_len(0);
+            return -4;
+        }
+        out[end] = b'\n';
+        pos = end + 1;
+    }
+    set_out_len(pos);
+    pos as i32
+}
+
+#[no_mangle]
+pub extern "C" fn umpire_journal_len() -> u32 {
+    authority().journal().len() as u32
+}
+
+#[no_mangle]
+pub extern "C" fn umpire_journal_dropped() -> u32 {
+    authority().journal().dropped()
+}
+
+/// Clear the journal without touching game state.
+#[no_mangle]
+pub extern "C" fn umpire_journal_clear() {
+    let auth = authority();
+    set_authority(Authority::from_parts(*auth.state(), EventJournal::new()));
 }
 
 /// Pointer to the build provenance string (NUL-free; length from
@@ -431,6 +512,14 @@ impl<'a> Scan<'a> {
         Some(value)
     }
 
+    fn u32_value(&mut self) -> Option<u32> {
+        let value = self.u64()?;
+        if value > u64::from(u32::MAX) {
+            return None;
+        }
+        Some(value as u32)
+    }
+
     /// Parse a `"0x…"` commitment string into `u64`.
     fn hex_u64(&mut self) -> Option<u64> {
         let text = self.string()?;
@@ -460,6 +549,53 @@ impl<'a> Scan<'a> {
         }
         Some(value as u8)
     }
+
+    /// Slice out a balanced JSON object starting at the cursor. The cursor is
+    /// left just past the closing brace. Strings are honoured so braces inside
+    /// values cannot confuse the depth counter.
+    fn raw_object(&mut self) -> Option<&'a [u8]> {
+        let start = self.pos;
+        self.expect(b'{')?;
+        let mut depth = 1usize;
+        let mut in_string = false;
+        while let Some(byte) = self.peek() {
+            if in_string {
+                match byte {
+                    b'\\' => {
+                        // Escape: consume the next byte too (schema has none,
+                        // but stay balanced if a stray one appears).
+                        self.bump();
+                        self.bump();
+                    }
+                    b'"' => {
+                        in_string = false;
+                        self.bump();
+                    }
+                    _ => self.bump(),
+                }
+            } else {
+                match byte {
+                    b'"' => {
+                        in_string = true;
+                        self.bump();
+                    }
+                    b'{' => {
+                        depth += 1;
+                        self.bump();
+                    }
+                    b'}' => {
+                        depth -= 1;
+                        self.bump();
+                        if depth == 0 {
+                            return Some(&self.bytes[start..self.pos]);
+                        }
+                    }
+                    _ => self.bump(),
+                }
+            }
+        }
+        None
+    }
 }
 
 #[derive(Default)]
@@ -473,9 +609,120 @@ struct Fields {
     draws: Option<u8>,
     commitment: Option<u64>,
     moves_this_round: Option<u8>,
+    journal: Option<JournalFields>,
 }
 
-fn parse_snapshot(bytes: &[u8]) -> Option<State> {
+/// Parsed `journal` object: bounded events plus sequence bookkeeping.
+#[derive(Clone, Copy)]
+struct JournalFields {
+    next_seq: Option<u32>,
+    dropped: Option<u32>,
+    entries: [Option<Event>; JOURNAL_CAP],
+    count: usize,
+    entries_seen: bool,
+}
+
+impl Default for JournalFields {
+    fn default() -> Self {
+        Self {
+            next_seq: None,
+            dropped: None,
+            entries: [None; JOURNAL_CAP],
+            count: 0,
+            entries_seen: false,
+        }
+    }
+}
+
+fn parse_journal(scan: &mut Scan<'_>) -> Option<JournalFields> {
+    let mut fields = JournalFields::default();
+
+    scan.skip_ws();
+    scan.expect(b'{')?;
+    scan.skip_ws();
+
+    if scan.peek() == Some(b'}') {
+        scan.bump();
+    } else {
+        loop {
+            scan.skip_ws();
+            let key = scan.string()?;
+            scan.skip_ws();
+            scan.expect(b':')?;
+            scan.skip_ws();
+
+            match key {
+                b"next_seq" => {
+                    if fields.next_seq.is_some() {
+                        return None;
+                    }
+                    fields.next_seq = Some(scan.u32_value()?);
+                }
+                b"dropped" => {
+                    if fields.dropped.is_some() {
+                        return None;
+                    }
+                    fields.dropped = Some(scan.u32_value()?);
+                }
+                b"entries" => {
+                    if fields.entries_seen {
+                        return None;
+                    }
+                    fields.entries_seen = true;
+                    parse_journal_entries(scan, &mut fields)?;
+                }
+                _ => return None,
+            }
+
+            scan.skip_ws();
+            match scan.peek() {
+                Some(b',') => scan.bump(),
+                Some(b'}') => {
+                    scan.bump();
+                    break;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    Some(fields)
+}
+
+fn parse_journal_entries(scan: &mut Scan<'_>, fields: &mut JournalFields) -> Option<()> {
+    scan.expect(b'[')?;
+    scan.skip_ws();
+
+    if scan.peek() == Some(b']') {
+        scan.bump();
+        return Some(());
+    }
+
+    loop {
+        scan.skip_ws();
+        if fields.count >= JOURNAL_CAP {
+            return None;
+        }
+        let raw = scan.raw_object()?;
+        let event = parse_event(raw).ok()?;
+        fields.entries[fields.count] = Some(event);
+        fields.count += 1;
+
+        scan.skip_ws();
+        match scan.peek() {
+            Some(b',') => scan.bump(),
+            Some(b']') => {
+                scan.bump();
+                break;
+            }
+            _ => return None,
+        }
+    }
+
+    Some(())
+}
+
+fn parse_snapshot(bytes: &[u8]) -> Option<Authority> {
     let mut scan = Scan::new(bytes);
     let mut fields = Fields::default();
 
@@ -548,6 +795,12 @@ fn parse_snapshot(bytes: &[u8]) -> Option<State> {
                     }
                     fields.moves_this_round = Some(scan.u8_value()?);
                 }
+                b"journal" => {
+                    if fields.journal.is_some() {
+                        return None;
+                    }
+                    fields.journal = Some(parse_journal(&mut scan)?);
+                }
                 _ => return None,
             }
 
@@ -568,7 +821,7 @@ fn parse_snapshot(bytes: &[u8]) -> Option<State> {
         return None;
     }
 
-    Some(State {
+    let state = State {
         phase: fields.phase?,
         round: fields.round?,
         rounds: fields.rounds?,
@@ -578,5 +831,23 @@ fn parse_snapshot(bytes: &[u8]) -> Option<State> {
         draws: fields.draws?,
         commitment: fields.commitment?,
         moves_this_round: fields.moves_this_round?,
-    })
+    };
+
+    let journal = match fields.journal {
+        None => EventJournal::new(),
+        Some(journal) => {
+            let next_seq = journal.next_seq?;
+            let dropped = journal.dropped?;
+            let mut events = [Event::Rejected {
+                reason: RejectReason::NoMatch,
+            }; JOURNAL_CAP];
+            for (index, slot) in journal.entries[..journal.count].iter().enumerate() {
+                events[index] = (*slot)?;
+            }
+            let journal = EventJournal::from_events(&events[..journal.count], next_seq, dropped)?;
+            journal
+        }
+    };
+
+    Some(Authority::from_parts(state, journal))
 }

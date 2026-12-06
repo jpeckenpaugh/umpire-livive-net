@@ -269,7 +269,9 @@ Required scenarios: `basic`, `entangled_a`, `entangled_b` (same seed/moves as
 | journal matches emitted events, survives snapshot/restore | PM |
 | entangled agree / diverging differ / negative rejected | PM |
 
-Run the whole matrix with `./scripts/conformance.sh`.
+Run the whole matrix with `./scripts/conformance.sh` (26 checks: fingerprint,
+generated docs, per-scenario native/wasm/Python parity, entangled/diverging,
+rejections, snapshot replay, journal parity/labels/hash-independence/ring).
 
 Note: `OutOfTurn` is a defensive invariant. Rounds resolve atomically, so a
 second `play_move` through the wire is simply the next round's move; the path

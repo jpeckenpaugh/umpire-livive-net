@@ -28,6 +28,10 @@ the surrounding experiments.
 - **Contract fingerprint** — hash of the declared shape, excluding volatile
   build data.
 - **Build ID** — identity of the actual artifact/build.
+- **Journal** — bounded, ordered, observer-only record of emitted events with
+  `seq` and a derived level; never part of the commitment.
+- **Level** — `info` (normal event), `warn` (`rejected`), `diag` (reserved for
+  adapter-generated notes).
 - **Adapter/client** — a host that submits intents and renders events; it owns
   presentation, not rules.
 
@@ -43,6 +47,8 @@ the surrounding experiments.
 8. Provenance distinguishes contract shape from build identity.
 9. Replay uses ABI + contract fingerprint + intent ids + arguments + seed.
 10. A host that hardcodes rules has stopped being a host.
+11. Introspection is observer-only: the journal never mutates game state, never
+    affects the commitment, and never becomes the oracle.
 
 ## First proof: RPS-0
 

@@ -6,6 +6,8 @@ paints canonical event JSONL into a `<pre>`, and maps keys:
 - `R` rock, `P` paper, `S` scissors
 - `Q` reset the authority to idle
 - **New match** starts a five-round match with the seed in the input box
+- **Journal** dumps the retained `seq`/`level`/`event` history
+- **Snapshot** writes the current snapshot (state + journal) to the transcript
 
 The rules live in `umpire-core`. This client only submits intents and paints
 the events it receives.

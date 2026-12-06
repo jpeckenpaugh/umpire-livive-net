@@ -5,8 +5,8 @@ use std::io::{Read, Write};
 use std::process;
 
 use umpire_core::{
-    contract_fingerprint, help, manifest, manual, parse_intent, write_event_json, Event, Intent,
-    Move, ParseError, RejectReason, State,
+    contract_fingerprint, help, manifest, manual, parse_intent, write_event_json,
+    write_journal_line, Authority, Event, Intent, Level, Move, ParseError, RejectReason,
 };
 
 /// A command-line usage or input-file error. Always exits with status 2.
@@ -33,6 +33,8 @@ struct Options {
     scenario: Option<String>,
     intent: bool,
     json: bool,
+    journal: bool,
+    level: Option<Level>,
     doc: Option<Doc>,
 }
 
@@ -52,8 +54,23 @@ impl Options {
             scenario: None,
             intent: false,
             json: false,
+            journal: false,
+            level: None,
             doc: None,
         }
+    }
+}
+
+/// Parse a `--level` argument (case-insensitive). Unknown labels are a usage
+/// error and exit with status 2.
+fn parse_level(value: &str) -> Level {
+    match value.to_ascii_lowercase().as_str() {
+        "info" => Level::Info,
+        "warn" => Level::Warn,
+        "diag" => Level::Diag,
+        other => usage_error(&format!(
+            "--level must be one of info, warn, diag (got `{other}`)"
+        )),
     }
 }
 
@@ -100,6 +117,14 @@ fn parse_args(args: &[String]) -> Options {
             }
             "--intent" => options.intent = true,
             "--json" => options.json = true,
+            "--journal" => options.journal = true,
+            "--level" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .unwrap_or_else(|| usage_error("--level needs a value"));
+                options.level = Some(parse_level(value));
+            }
             "--manifest" => options.doc = Some(Doc::Manifest),
             "--help" => options.doc = Some(Doc::Help),
             "--manual" => options.doc = Some(Doc::Manual),
@@ -113,7 +138,7 @@ fn parse_args(args: &[String]) -> Options {
 }
 
 struct Runner {
-    state: State,
+    authority: Authority,
     json: bool,
     rejected: bool,
     completed: bool,
@@ -124,7 +149,7 @@ struct Runner {
 impl Runner {
     fn new(json: bool) -> Self {
         Self {
-            state: State::new(),
+            authority: Authority::new(),
             json,
             rejected: false,
             completed: false,
@@ -148,23 +173,20 @@ impl Runner {
     }
 
     fn render_human(&self, event: Event) {
+        // The authority owns the truth; human lines are rendered from its
+        // post-apply state, with the event supplying per-round detail.
+        let state = self.authority.state();
         let mut line = String::new();
         match event {
-            Event::MatchStarted { seed, rounds } => {
+            Event::MatchStarted { .. } => {
                 line = format!(
                     "RPS_BEGIN {} {} 0x{:016x}",
-                    seed,
-                    rounds,
+                    state.seed,
+                    state.rounds,
                     contract_fingerprint()
                 );
             }
-            Event::RoundResolved {
-                round,
-                outcome,
-                wins,
-                losses,
-                draws,
-            } => {
+            Event::RoundResolved { round, outcome, .. } => {
                 let you = self.last_player.map(Move::as_char).unwrap_or('?');
                 let ai = self.last_ai.map(Move::as_char).unwrap_or('?');
                 line = format!(
@@ -173,20 +195,18 @@ impl Runner {
                     you,
                     ai,
                     outcome.as_str(),
-                    wins,
-                    losses,
-                    draws
+                    state.wins,
+                    state.losses,
+                    state.draws
                 );
             }
-            Event::MatchOver {
-                wins,
-                losses,
-                draws,
-                hash,
-            } => {
+            Event::MatchOver { .. } => {
                 line = format!(
                     "RPS_END W {} L {} D {} HASH 0x{:016x}",
-                    wins, losses, draws, hash
+                    state.wins,
+                    state.losses,
+                    state.draws,
+                    state.hash()
                 );
             }
             Event::Rejected { reason } => {
@@ -215,7 +235,7 @@ impl Runner {
     }
 
     fn apply(&mut self, intent: Intent) {
-        let events: Vec<Event> = self.state.apply(intent).iter().collect();
+        let events: Vec<Event> = self.authority.apply(intent).iter().collect();
         for event in events {
             self.track(event);
             self.emit_event(event);
@@ -233,7 +253,29 @@ impl Runner {
                 _ => RejectReason::NoMatch,
             },
         };
+        // Wire-level parse failures are adapter-generated, so journal them
+        // explicitly before emitting. The journal is observer-only.
+        self.authority.record(event);
         self.emit_event(event);
+    }
+
+    /// Print every retained journal entry (oldest -> newest) as a wrapper line,
+    /// optionally filtered to a single level. The journal is never hashed.
+    fn print_journal(&self, level: Option<Level>) {
+        let stdout = std::io::stdout();
+        let mut out = stdout.lock();
+        let mut buf = [0u8; 512];
+        for entry in self.authority.journal().iter() {
+            if let Some(wanted) = level {
+                if entry.event.level() != wanted {
+                    continue;
+                }
+            }
+            let len = write_journal_line(&mut buf, entry)
+                .unwrap_or_else(|| usage_error("journal line did not fit in 512 bytes"));
+            out.write_all(&buf[..len]).expect("write stdout");
+            out.write_all(b"\n").expect("write stdout");
+        }
     }
 
     fn process_line(&mut self, line: &[u8]) {
@@ -308,6 +350,10 @@ fn main() {
                 }
             }
         }
+    }
+
+    if options.journal {
+        runner.print_journal(options.level);
     }
 
     if runner.rejected {

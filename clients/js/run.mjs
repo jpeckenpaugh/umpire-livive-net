@@ -16,14 +16,15 @@ export const DEFAULT_SCENARIO = resolve(ROOT, "scenarios/basic.jsonl");
 
 function usage() {
   return [
-    "usage: node clients/js/run.mjs [--wasm <path>] [--scenario <file.jsonl>]",
+    "usage: node clients/js/run.mjs [--wasm <path>] [--scenario <file.jsonl>] [--journal]",
     `  --wasm      default ${DEFAULT_WASM}`,
     `  --scenario  default ${DEFAULT_SCENARIO}`,
+    "  --journal   also print the retained journal wrapper lines",
   ].join("\n");
 }
 
 function parseArgs(argv) {
-  const opts = { wasm: DEFAULT_WASM, scenario: DEFAULT_SCENARIO };
+  const opts = { wasm: DEFAULT_WASM, scenario: DEFAULT_SCENARIO, journal: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     switch (arg) {
@@ -32,6 +33,9 @@ function parseArgs(argv) {
         break;
       case "--scenario":
         opts.scenario = argv[++i];
+        break;
+      case "--journal":
+        opts.journal = true;
         break;
       case "-h":
       case "--help":
@@ -86,14 +90,18 @@ export function replay(umpire, lines) {
 export async function runFile({ wasm = DEFAULT_WASM, scenario = DEFAULT_SCENARIO } = {}) {
   const umpire = await Umpire.load(wasm);
   const source = await readFile(scenario, "utf8");
-  return replay(umpire, intentLines(source));
+  const result = replay(umpire, intentLines(source));
+  return { ...result, journal: umpire.journal() };
 }
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const { events, hash } = await runFile(opts);
+  const { events, hash, journal } = await runFile(opts);
   const out = events.map((line) => line + "\n").join("");
   process.stdout.write(out);
+  if (opts.journal) {
+    process.stdout.write(journal.map((line) => line + "\n").join(""));
+  }
   process.stdout.write(`RPS_HASH ${hash}\n`);
 }
 

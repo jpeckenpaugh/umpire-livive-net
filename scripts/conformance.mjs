@@ -81,7 +81,7 @@ async function main() {
   const umpire = await Umpire.load();
   const names = scenarioNames();
   assert(names.length > 0, "no scenarios found");
-  assert(umpire.abiVersion === 1, `ABI version ${umpire.abiVersion}`);
+  assert(umpire.abiVersion === 2, `ABI version ${umpire.abiVersion}`);
 
   check("contract: CLI and wasm fingerprints agree", () => {
     const cli = runCli(["--fingerprint"]).out.trim();
@@ -172,13 +172,72 @@ async function main() {
     umpire.reset();
     for (const line of lines.slice(0, split)) umpire.submit(line);
     const snapshot = umpire.snapshot();
+    const journalBefore = umpire.journal();
     umpire.reset();
     assert(umpire.snapshot().includes('"phase":"idle"'), "reset did not idle");
     umpire.restore(snapshot);
+    assert(
+      JSON.stringify(umpire.journal()) === JSON.stringify(journalBefore),
+      "journal did not survive snapshot/restore",
+    );
     for (const line of lines.slice(split)) umpire.submit(line);
     const restoredHash = lastHash([], umpire.commitmentHex());
     const fullHash = lastHash(full.events, full.hash);
     assert(restoredHash === fullHash, `${restoredHash} != ${fullHash}`);
+  });
+
+  check("journal: matches emitted events with contiguous seq and levels", () => {
+    const lines = intentLines(read(resolve(SCENARIOS, "basic.jsonl")));
+    umpire.reset();
+    const { events } = play(umpire, lines);
+    const journal = umpire.journal().map((line) => JSON.parse(line));
+    assert(journal.length === events.length, `${journal.length} != ${events.length}`);
+    journal.forEach((entry, index) => {
+      assert(entry.seq === index, `seq ${entry.seq} != ${index}`);
+      assert(entry.level === "info", `unexpected level ${entry.level}`);
+      assert(
+        JSON.stringify(entry.event) === JSON.stringify(JSON.parse(events[index])),
+        `journal event ${index} differs`,
+      );
+    });
+  });
+
+  check("journal: rejections are warn-level", () => {
+    const lines = intentLines(read(resolve(SCENARIOS, "negative.jsonl")));
+    umpire.reset();
+    play(umpire, lines);
+    const journal = umpire.journal().map((line) => JSON.parse(line));
+    const warn = journal.filter((entry) => entry.level === "warn");
+    assert(warn.length >= 2, `only ${warn.length} warn entries`);
+    assert(
+      warn.every((entry) => entry.event.event === "rejected"),
+      "non-rejection carried a warn level",
+    );
+  });
+
+  check("journal: hash is independent of the journal", () => {
+    umpire.reset();
+    umpire.submit('{"intent":"new_match","seed":42,"rounds":5}');
+    umpire.submit('{"intent":"play_move","move":"R"}');
+    const before = JSON.parse(umpire.snapshot()).commitment;
+    const journalLen = umpire.journalLen();
+    assert(journalLen > 0, "journal is empty");
+    umpire.journalClear();
+    assert(umpire.journalLen() === 0, "journal did not clear");
+    const after = JSON.parse(umpire.snapshot()).commitment;
+    assert(before === after, `${before} != ${after}`);
+    assert(JSON.parse(umpire.snapshot()).round === 2, "state changed on journal clear");
+  });
+
+  check("journal: ring keeps the newest 32 and counts drops", () => {
+    umpire.reset();
+    for (let i = 0; i < 40; i += 1) {
+      umpire.submit('{"intent":"play_move","move":"R"}');
+    }
+    assert(umpire.journalLen() === 32, `len ${umpire.journalLen()}`);
+    assert(umpire.journalDropped() === 8, `dropped ${umpire.journalDropped()}`);
+    const first = JSON.parse(umpire.journal()[0]);
+    assert(first.seq === 8, `first seq ${first.seq}`);
   });
 
   check("M5: malformed snapshot is rejected, state survives", () => {

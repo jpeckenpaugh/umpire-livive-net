@@ -27,9 +27,9 @@ export class Umpire {
     if (!this.#memory) {
       throw new Error("umpire.wasm: missing exported memory");
     }
-    if (exports.umpire_abi_version() !== 1) {
+    if (exports.umpire_abi_version() !== 2) {
       throw new Error(
-        `umpire.wasm: ABI version ${exports.umpire_abi_version()}, expected 1`,
+        `umpire.wasm: ABI version ${exports.umpire_abi_version()}, expected 2`,
       );
     }
   }
@@ -135,6 +135,32 @@ export class Umpire {
     if (code !== 0) {
       throw new Error(`umpire.wasm: restore failed with code ${code}`);
     }
+  }
+
+  /** Retained journal wrapper lines (oldest → newest, without newlines). */
+  journal() {
+    const code = this.#check(this.#exports.umpire_journal(), "journal");
+    const text = decoder.decode(this.#outBytes(code));
+    if (text.length === 0) return [];
+    if (!text.endsWith("\n")) {
+      throw new Error("umpire.wasm: journal output was not newline-terminated");
+    }
+    return text.slice(0, -1).split("\n");
+  }
+
+  /** Number of retained journal entries. */
+  journalLen() {
+    return this.#exports.umpire_journal_len();
+  }
+
+  /** Entries overwritten by the journal ring. */
+  journalDropped() {
+    return this.#exports.umpire_journal_dropped();
+  }
+
+  /** Clear the journal without touching game state. */
+  journalClear() {
+    this.#exports.umpire_journal_clear();
   }
 
   /** Current running commitment as a 0x-padded hex string. */

@@ -32,50 +32,42 @@ reimplement the game.
 
 ```text
 umpire-core (no_std)
-  State, Intent, Event, CONTRACT
-  apply, snapshot, restore, hash
+  Authority { State, EventJournal }
+  Intent, Event, CONTRACT, Level
+  apply, snapshot, restore, hash, journal
   seeded AI PRF; no I/O, no wall clock
 
 umpire-cli (native host)
-  text + JSONL; golden scenarios
+  text + JSONL; journal + level filters; golden scenarios
 
 umpire-wasm (no_std ABI adapter)
   exports, static buffers, manifest/help/manual/report
-  build.rs provenance
+  journal exports, snapshot v2, build.rs provenance
 
 umpire.wasm
   compiled core + adapter
 
-web/ + clients/{js,py,sh,rs}
+web/ + clients/{js,py,sh}
   load the authority, submit intents, render events
   no rules
 ```
 
-## Planned repository shape
+## Repository shape (shipped)
 
 ```text
 Cargo.toml                 workspace
-core/                      umpire-core
-cli/                       umpire-cli
-wasm/                      umpire-wasm
+core/                      umpire-core authority + journal
+cli/                       umpire-cli native host
+wasm/                      umpire-wasm ABI adapter
 web/                       minimal browser client
 clients/
   sh/minimal.sh
-  js/minimal.mjs
-  py/minimal.py
-  rs/minimal.rs
-  js/two-client.mjs
-scenarios/
-  basic.jsonl
-  entangled.jsonl
-  diverging.jsonl
-  negative.jsonl
-expected/
-  basic.events
-  basic.hash
-docs/
-  DESIGN.md
-  CONTEXT.md
+  js/umpire.mjs, run.mjs, test.mjs
+  py/run.py
+scenarios/                 intent transcripts
+expected/                  oracle events + hashes
+scripts/                   conformance matrix
+docs/                      DESIGN, ABI, JOURNAL, CONTEXT
 ```
 
 ## Rules and state
@@ -90,10 +82,16 @@ docs/
 State {
   phase, round, rounds, seed,
   score { wins, losses, draws },
-  last_player_move,
-  stream_key / commitment
+  moves_this_round,
+  commitment
 }
 
+Authority {
+  state: State,
+  journal: EventJournal<32>
+}
+
+JournalEntry { seq, event }        level() -> Info | Warn | Diag
 Intent {
   new_match { seed, rounds? },
   play_move { move },
@@ -110,9 +108,20 @@ Event {
 }
 ```
 
-Use fixed-capacity buffers (`EventLog<16>`, `TextSink`) so the core stays
-`no_std` without `alloc`. If that becomes awkward, `no_std + alloc` is the
+Use fixed-capacity buffers (`EventLog<16>`, `EventJournal<32>`) so the core
+stays `no_std` without `alloc`. If that becomes awkward, `no_std + alloc` is the
 fallback; the fixed version keeps the wasm adapter simple.
+
+## Journal (introspection)
+
+The authority keeps an ordered ring of the events it emitted (32 entries,
+oldest → newest) with a monotonic `seq` and a derived level: `info` for normal
+events, `warn` for `rejected`, `diag` reserved for adapters. It journals
+boundary parse failures too. The journal is observer state and is **never
+folded into the commitment**, so it cannot change a score or hash. It is
+persisted in snapshot v2 and cleared by `reset`. Hosts render it; the authority
+never owns text, ANSI, or wall-clock presentation. See
+[`JOURNAL.md`](JOURNAL.md).
 
 ## Deterministic AI
 

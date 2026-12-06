@@ -59,7 +59,16 @@ function submit(intentLine) {
   }
   push(`> ${intentLine}`);
   for (const eventLine of text.slice(0, -1).split("\n")) {
-    push(eventLine);
+    push(`${levelLabel(eventLine)} ${eventLine}`);
+  }
+}
+
+/** Derive the journal level label for one canonical event line. */
+function levelLabel(eventLine) {
+  try {
+    return JSON.parse(eventLine).event === "rejected" ? "[warn]" : "[info]";
+  } catch {
+    return "[info]";
   }
 }
 
@@ -99,6 +108,24 @@ function showSnapshot() {
   setStatus("snapshot written to transcript");
 }
 
+function showJournal() {
+  const code = umpire.umpire_journal();
+  if (code < 0) throw new Error(`journal failed with code ${code}`);
+  const text = outText(code);
+  push("# journal");
+  if (text.length === 0) {
+    push("(empty)");
+  } else {
+    for (const line of text.slice(0, -1).split("\n")) {
+      push(line);
+    }
+  }
+  setStatus(
+    `journal: ${umpire.umpire_journal_len()} retained, ` +
+      `${umpire.umpire_journal_dropped()} dropped`,
+  );
+}
+
 function bind() {
   document.getElementById("new-match").addEventListener("click", () => {
     guard(newMatch);
@@ -108,6 +135,9 @@ function bind() {
   });
   document.getElementById("snapshot").addEventListener("click", () => {
     guard(showSnapshot);
+  });
+  document.getElementById("journal").addEventListener("click", () => {
+    guard(showJournal);
   });
 
   window.addEventListener("keydown", (event) => {
@@ -143,8 +173,8 @@ async function boot() {
   const { instance } = await WebAssembly.instantiate(bytes, {});
   umpire = instance.exports;
 
-  if (umpire.umpire_abi_version() !== 1) {
-    throw new Error(`ABI version ${umpire.umpire_abi_version()}, expected 1`);
+  if (umpire.umpire_abi_version() !== 2) {
+    throw new Error(`ABI version ${umpire.umpire_abi_version()}, expected 2`);
   }
 
   let provenance = "";
