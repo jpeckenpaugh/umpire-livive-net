@@ -63,6 +63,25 @@ impl Outcome {
     }
 }
 
+/// Journal severity label. `Diag` is not produced by the authority; it is
+/// reserved for adapter-level diagnostics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    Info,
+    Warn,
+    Diag,
+}
+
+impl Level {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Level::Info => "info",
+            Level::Warn => "warn",
+            Level::Diag => "diag",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RejectReason {
     InvalidMove,
@@ -131,6 +150,14 @@ impl Event {
 
     pub fn is_committed(self) -> bool {
         !matches!(self, Event::Rejected { .. } | Event::MatchOver { .. })
+    }
+
+    /// Journal severity. Rejections are warnings; everything else is info.
+    pub const fn level(self) -> Level {
+        match self {
+            Event::Rejected { .. } => Level::Warn,
+            _ => Level::Info,
+        }
     }
 }
 
@@ -455,6 +482,13 @@ mod tests {
     }
 
     #[test]
+    fn basic_scenario_hash_is_stable() {
+        // Regression: the ABI v2 journal must not move the legacy hash.
+        let (state, _) = run_match(42, &MOVES);
+        assert_eq!(state.hash(), 0x48f2_082f_6ae6_0e09);
+    }
+
+    #[test]
     fn commitment_matches_independent_rehash() {
         let (state, logs) = run_match(42, &MOVES);
         let events = flatten(&logs);
@@ -546,6 +580,47 @@ mod tests {
             })
         );
         assert_eq!(log.len(), 1);
+    }
+
+    #[test]
+    fn event_levels_are_info_except_rejections() {
+        assert_eq!(Level::Info.as_str(), "info");
+        assert_eq!(Level::Warn.as_str(), "warn");
+        assert_eq!(Level::Diag.as_str(), "diag");
+
+        assert_eq!(
+            Event::Rejected {
+                reason: RejectReason::NoMatch
+            }
+            .level(),
+            Level::Warn
+        );
+        for event in [
+            Event::MatchStarted { seed: 1, rounds: 5 },
+            Event::MoveAccepted {
+                round: 1,
+                mv: Move::Rock,
+            },
+            Event::AiMoved {
+                round: 1,
+                mv: Move::Paper,
+            },
+            Event::RoundResolved {
+                round: 1,
+                outcome: Outcome::Draw,
+                wins: 0,
+                losses: 0,
+                draws: 1,
+            },
+            Event::MatchOver {
+                wins: 0,
+                losses: 0,
+                draws: 1,
+                hash: 0,
+            },
+        ] {
+            assert_eq!(event.level(), Level::Info);
+        }
     }
 
     #[test]

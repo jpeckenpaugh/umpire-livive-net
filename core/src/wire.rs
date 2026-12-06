@@ -13,7 +13,8 @@
 //! - The only tolerated whitespace is JSON-style space, tab, CR, and LF; a
 //!   trailing newline is therefore accepted implicitly.
 
-use crate::state::{Event, Intent, Move};
+use crate::journal::JournalEntry;
+use crate::state::{Event, Intent, Move, Outcome, RejectReason};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParseError {
@@ -128,6 +129,37 @@ pub fn write_event_json(buf: &mut [u8], event: Event) -> Option<usize> {
     }
 }
 
+/// Write one journal wrapper line:
+/// `{"seq":N,"level":"info|warn|diag","event":<canonical event object>}`.
+///
+/// No trailing newline is emitted; callers add LF when framing JSONL.
+pub fn write_journal_line(buf: &mut [u8], entry: JournalEntry) -> Option<usize> {
+    use core::fmt::Write as _;
+
+    // Render the nested event first so a short output buffer cannot leave a
+    // half-written wrapper that depends on the event's length.
+    let mut event_buf = [0u8; 256];
+    let event_len = write_event_json(&mut event_buf, entry.event)?;
+    let event_text = core::str::from_utf8(&event_buf[..event_len]).ok()?;
+
+    let mut writer = SliceWriter::new(buf);
+    let result = (|| -> core::fmt::Result {
+        write!(
+            writer,
+            "{{\"seq\":{},\"level\":\"{}\",\"event\":",
+            entry.seq,
+            entry.event.level().as_str()
+        )?;
+        writer.write_str(event_text)?;
+        writer.write_str("}")
+    })();
+
+    match result {
+        Ok(()) => Some(writer.len),
+        Err(_) => None,
+    }
+}
+
 /// Parse one JSONL intent line (trailing newline optional).
 pub fn parse_intent(line: &[u8]) -> Result<Intent, ParseError> {
     let mut parser = Parser::new(line);
@@ -221,10 +253,7 @@ pub fn parse_intent(line: &[u8]) -> Result<Intent, ParseError> {
                 return Err(ParseError::BadField);
             }
             let token = mv.ok_or(ParseError::BadField)?;
-            if token.len() != 1 {
-                return Err(ParseError::BadMove);
-            }
-            let mv = Move::parse(token[0] as char).ok_or(ParseError::BadMove)?;
+            let mv = parse_move_token(token)?;
             Ok(Intent::PlayMove { mv })
         }
         b"reset" => {
@@ -235,6 +264,255 @@ pub fn parse_intent(line: &[u8]) -> Result<Intent, ParseError> {
         }
         _ => Err(ParseError::UnknownIntent),
     }
+}
+
+/// Parse one canonical event line (trailing newline optional).
+///
+/// Symmetric to [`write_event_json`]: keys may appear in any order, each at
+/// most once, and unknown keys are rejected. An unknown `event` token is
+/// reported as [`ParseError::UnknownIntent`] (there is no separate event
+/// variant), other malformed tokens as [`ParseError::BadField`] or
+/// [`ParseError::BadMove`].
+pub fn parse_event(line: &[u8]) -> Result<Event, ParseError> {
+    let mut parser = Parser::new(line);
+
+    parser.skip_ws();
+    if parser.eof() {
+        return Err(ParseError::Empty);
+    }
+    parser.expect(b'{')?;
+
+    let mut event: Option<&[u8]> = None;
+    let mut seed: Option<u64> = None;
+    let mut rounds: Option<u64> = None;
+    let mut round: Option<u64> = None;
+    let mut wins: Option<u64> = None;
+    let mut losses: Option<u64> = None;
+    let mut draws: Option<u64> = None;
+    let mut mv: Option<&[u8]> = None;
+    let mut result: Option<&[u8]> = None;
+    let mut reason: Option<&[u8]> = None;
+    let mut hash: Option<&[u8]> = None;
+
+    parser.skip_ws();
+    if parser.peek() == Some(b'}') {
+        parser.bump();
+    } else {
+        loop {
+            parser.skip_ws();
+            let key = parser.string()?;
+            parser.skip_ws();
+            parser.expect(b':')?;
+            parser.skip_ws();
+
+            match key {
+                b"event" => {
+                    set_once(&mut event, parser.string()?)?;
+                }
+                b"seed" => {
+                    set_once(&mut seed, parser.number()?)?;
+                }
+                b"rounds" => {
+                    set_once(&mut rounds, parser.number()?)?;
+                }
+                b"round" => {
+                    set_once(&mut round, parser.number()?)?;
+                }
+                b"wins" => {
+                    set_once(&mut wins, parser.number()?)?;
+                }
+                b"losses" => {
+                    set_once(&mut losses, parser.number()?)?;
+                }
+                b"draws" => {
+                    set_once(&mut draws, parser.number()?)?;
+                }
+                b"move" => {
+                    set_once(&mut mv, parser.string()?)?;
+                }
+                b"result" => {
+                    set_once(&mut result, parser.string()?)?;
+                }
+                b"reason" => {
+                    set_once(&mut reason, parser.string()?)?;
+                }
+                b"hash" => {
+                    set_once(&mut hash, parser.string()?)?;
+                }
+                _ => return Err(ParseError::BadField),
+            }
+
+            parser.skip_ws();
+            match parser.peek() {
+                Some(b',') => parser.bump(),
+                Some(b'}') => {
+                    parser.bump();
+                    break;
+                }
+                _ => return Err(ParseError::BadField),
+            }
+        }
+    }
+
+    parser.skip_ws();
+    if !parser.eof() {
+        return Err(ParseError::BadField);
+    }
+
+    let event = event.ok_or(ParseError::BadField)?;
+
+    match event {
+        b"match_started" => {
+            if round.is_some()
+                || wins.is_some()
+                || losses.is_some()
+                || draws.is_some()
+                || mv.is_some()
+                || result.is_some()
+                || reason.is_some()
+                || hash.is_some()
+            {
+                return Err(ParseError::BadField);
+            }
+            Ok(Event::MatchStarted {
+                seed: seed.ok_or(ParseError::BadField)?,
+                rounds: required_u8(rounds)?,
+            })
+        }
+        b"move_accepted" => {
+            if seed.is_some()
+                || rounds.is_some()
+                || wins.is_some()
+                || losses.is_some()
+                || draws.is_some()
+                || result.is_some()
+                || reason.is_some()
+                || hash.is_some()
+            {
+                return Err(ParseError::BadField);
+            }
+            Ok(Event::MoveAccepted {
+                round: required_u8(round)?,
+                mv: parse_move_token(mv.ok_or(ParseError::BadField)?)?,
+            })
+        }
+        b"ai_moved" => {
+            if seed.is_some()
+                || rounds.is_some()
+                || wins.is_some()
+                || losses.is_some()
+                || draws.is_some()
+                || result.is_some()
+                || reason.is_some()
+                || hash.is_some()
+            {
+                return Err(ParseError::BadField);
+            }
+            Ok(Event::AiMoved {
+                round: required_u8(round)?,
+                mv: parse_move_token(mv.ok_or(ParseError::BadField)?)?,
+            })
+        }
+        b"round_resolved" => {
+            if seed.is_some() || rounds.is_some() || reason.is_some() || hash.is_some() {
+                return Err(ParseError::BadField);
+            }
+            let outcome = match result.ok_or(ParseError::BadField)? {
+                b"WIN" => Outcome::Win,
+                b"LOSS" => Outcome::Loss,
+                b"DRAW" => Outcome::Draw,
+                _ => return Err(ParseError::BadField),
+            };
+            Ok(Event::RoundResolved {
+                round: required_u8(round)?,
+                outcome,
+                wins: required_u8(wins)?,
+                losses: required_u8(losses)?,
+                draws: required_u8(draws)?,
+            })
+        }
+        b"match_over" => {
+            if seed.is_some()
+                || rounds.is_some()
+                || round.is_some()
+                || mv.is_some()
+                || result.is_some()
+                || reason.is_some()
+            {
+                return Err(ParseError::BadField);
+            }
+            Ok(Event::MatchOver {
+                wins: required_u8(wins)?,
+                losses: required_u8(losses)?,
+                draws: required_u8(draws)?,
+                hash: parse_hash(hash.ok_or(ParseError::BadField)?)?,
+            })
+        }
+        b"rejected" => {
+            if seed.is_some()
+                || rounds.is_some()
+                || round.is_some()
+                || wins.is_some()
+                || losses.is_some()
+                || draws.is_some()
+                || mv.is_some()
+                || result.is_some()
+                || hash.is_some()
+            {
+                return Err(ParseError::BadField);
+            }
+            let reason = match reason.ok_or(ParseError::BadField)? {
+                b"invalid_move" => RejectReason::InvalidMove,
+                b"out_of_turn" => RejectReason::OutOfTurn,
+                b"match_over" => RejectReason::MatchOver,
+                b"bad_rounds" => RejectReason::BadRounds,
+                b"no_match" => RejectReason::NoMatch,
+                _ => return Err(ParseError::BadField),
+            };
+            Ok(Event::Rejected { reason })
+        }
+        _ => Err(ParseError::UnknownIntent),
+    }
+}
+
+fn set_once<T>(slot: &mut Option<T>, value: T) -> Result<(), ParseError> {
+    if slot.is_some() {
+        return Err(ParseError::BadField);
+    }
+    *slot = Some(value);
+    Ok(())
+}
+
+fn required_u8(value: Option<u64>) -> Result<u8, ParseError> {
+    match value {
+        None => Err(ParseError::BadField),
+        Some(value) if value <= u64::from(u8::MAX) => Ok(value as u8),
+        Some(_) => Err(ParseError::Overflow),
+    }
+}
+
+fn parse_move_token(token: &[u8]) -> Result<Move, ParseError> {
+    if token.len() != 1 {
+        return Err(ParseError::BadMove);
+    }
+    Move::parse(token[0] as char).ok_or(ParseError::BadMove)
+}
+
+fn parse_hash(token: &[u8]) -> Result<u64, ParseError> {
+    if token.len() != 18 || &token[..2] != b"0x" {
+        return Err(ParseError::BadField);
+    }
+
+    let mut value: u64 = 0;
+    for &byte in &token[2..] {
+        let digit = match byte {
+            b'0'..=b'9' => u64::from(byte - b'0'),
+            b'a'..=b'f' => u64::from(byte - b'a') + 10,
+            _ => return Err(ParseError::BadField),
+        };
+        value = (value << 4) | digit;
+    }
+    Ok(value)
 }
 
 /// Cursor over one input line.
@@ -547,6 +825,203 @@ mod tests {
         assert_eq!(
             parse_intent(br#"{"intent":"new_match","seed":1,"rounds":999999999999999999999999}"#),
             Err(ParseError::Overflow)
+        );
+    }
+
+    fn journal_json(entry: JournalEntry) -> String {
+        let mut buf = [0u8; 256];
+        let len = write_journal_line(&mut buf, entry).expect("line fits");
+        core::str::from_utf8(&buf[..len]).expect("utf8").to_string()
+    }
+
+    fn all_events() -> Vec<Event> {
+        vec![
+            Event::MatchStarted {
+                seed: 42,
+                rounds: 5,
+            },
+            Event::MoveAccepted {
+                round: 1,
+                mv: crate::state::Move::Rock,
+            },
+            Event::AiMoved {
+                round: 1,
+                mv: crate::state::Move::Paper,
+            },
+            Event::RoundResolved {
+                round: 1,
+                outcome: Outcome::Loss,
+                wins: 0,
+                losses: 1,
+                draws: 0,
+            },
+            Event::MatchOver {
+                wins: 1,
+                losses: 3,
+                draws: 1,
+                hash: 0x0123_4567_89ab_cdef,
+            },
+            Event::Rejected {
+                reason: RejectReason::InvalidMove,
+            },
+        ]
+    }
+
+    #[test]
+    fn parse_event_round_trips_every_variant() {
+        let mut buf = [0u8; 256];
+        for event in all_events() {
+            let len = write_event_json(&mut buf, event).unwrap();
+            assert_eq!(parse_event(&buf[..len]), Ok(event));
+        }
+    }
+
+    #[test]
+    fn parse_event_tolerates_whitespace_and_key_order() {
+        assert_eq!(
+            parse_event(
+                b" \t{ \"rounds\" : 5 ,\n \"event\" : \"match_started\" , \"seed\" : 42 }\r\n"
+            ),
+            Ok(Event::MatchStarted {
+                seed: 42,
+                rounds: 5
+            })
+        );
+        assert_eq!(
+            parse_event(b"{\"hash\":\"0x0000000000000001\",\"draws\":0,\"losses\":0,\"wins\":0,\"event\":\"match_over\"}\n"),
+            Ok(Event::MatchOver {
+                wins: 0,
+                losses: 0,
+                draws: 0,
+                hash: 1
+            })
+        );
+        assert_eq!(
+            parse_event(b"{\"reason\":\"no_match\",\"event\":\"rejected\"}"),
+            Ok(Event::Rejected {
+                reason: RejectReason::NoMatch
+            })
+        );
+    }
+
+    #[test]
+    fn parse_event_rejects_bad_lines() {
+        assert_eq!(parse_event(b""), Err(ParseError::Empty));
+        assert_eq!(parse_event(b"  \n"), Err(ParseError::Empty));
+        assert_eq!(
+            parse_event(br#"{"event":"bogus"}"#),
+            Err(ParseError::UnknownIntent)
+        );
+        assert_eq!(
+            parse_event(br#"{"event":"match_started","seed":1,"rounds":5,"extra":1}"#),
+            Err(ParseError::BadField)
+        );
+        assert_eq!(
+            parse_event(br#"{"event":"match_started","seed":1,"rounds":5,"rounds":5}"#),
+            Err(ParseError::BadField)
+        );
+        assert_eq!(
+            parse_event(br#"{"event":"match_started","seed":1}"#),
+            Err(ParseError::BadField)
+        );
+        assert_eq!(
+            parse_event(br#"{"event":"move_accepted","round":1}"#),
+            Err(ParseError::BadField)
+        );
+        assert_eq!(
+            parse_event(br#"{"event":"move_accepted","round":1,"move":"X"}"#),
+            Err(ParseError::BadMove)
+        );
+        assert_eq!(
+            parse_event(br#"{"event":"move_accepted","round":1,"move":"R","seed":1}"#),
+            Err(ParseError::BadField)
+        );
+        assert_eq!(
+            parse_event(
+                br#"{"event":"round_resolved","round":1,"result":"WIN","wins":1,"losses":0}"#
+            ),
+            Err(ParseError::BadField)
+        );
+        assert_eq!(
+            parse_event(br#"{"event":"round_resolved","round":1,"result":"win","wins":1,"losses":0,"draws":0}"#),
+            Err(ParseError::BadField)
+        );
+        assert_eq!(
+            parse_event(br#"{"event":"rejected","reason":"nope"}"#),
+            Err(ParseError::BadField)
+        );
+        assert_eq!(
+            parse_event(br#"{"event":"match_over","wins":1,"losses":0,"draws":0,"hash":"0x1"}"#),
+            Err(ParseError::BadField)
+        );
+        assert_eq!(
+            parse_event(br#"{"event":"match_over","wins":1,"losses":0,"draws":0,"hash":"0x0123456789ABCDEF"}"#),
+            Err(ParseError::BadField)
+        );
+        assert_eq!(
+            parse_event(br#"{"event":"match_started","seed":1,"rounds":256}"#),
+            Err(ParseError::Overflow)
+        );
+        assert_eq!(
+            parse_event(br#"{"event":"move_accepted","round":256,"move":"R"}"#),
+            Err(ParseError::Overflow)
+        );
+        assert_eq!(parse_event(b"not json"), Err(ParseError::BadField));
+        assert_eq!(
+            parse_event(br#"{"event":"rejected","reason":"no_match"} trailing"#),
+            Err(ParseError::BadField)
+        );
+    }
+
+    #[test]
+    fn journal_line_wraps_canonical_events() {
+        assert_eq!(
+            journal_json(JournalEntry {
+                seq: 0,
+                event: Event::MatchStarted {
+                    seed: 42,
+                    rounds: 5
+                }
+            }),
+            r#"{"seq":0,"level":"info","event":{"event":"match_started","seed":42,"rounds":5}}"#
+        );
+        assert_eq!(
+            journal_json(JournalEntry {
+                seq: 5,
+                event: Event::Rejected {
+                    reason: RejectReason::NoMatch
+                }
+            }),
+            r#"{"seq":5,"level":"warn","event":{"event":"rejected","reason":"no_match"}}"#
+        );
+        assert_eq!(
+            journal_json(JournalEntry {
+                seq: u32::MAX,
+                event: Event::MatchOver {
+                    wins: 1,
+                    losses: 3,
+                    draws: 1,
+                    hash: 0x0123_4567_89ab_cdef
+                }
+            }),
+            r#"{"seq":4294967295,"level":"info","event":{"event":"match_over","wins":1,"losses":3,"draws":1,"hash":"0x0123456789abcdef"}}"#
+        );
+    }
+
+    #[test]
+    fn journal_line_short_buffer_returns_none() {
+        let mut buf = [0u8; 8];
+        assert_eq!(
+            write_journal_line(
+                &mut buf,
+                JournalEntry {
+                    seq: 0,
+                    event: Event::Rejected {
+                        reason: RejectReason::NoMatch
+                    }
+                }
+            ),
+            None
         );
     }
 

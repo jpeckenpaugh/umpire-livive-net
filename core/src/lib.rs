@@ -10,13 +10,19 @@
 #![forbid(unsafe_code)]
 
 pub mod ai;
+pub mod authority;
 pub mod contract;
 pub mod hash;
+pub mod journal;
 pub mod state;
 pub mod wire;
 
 pub use ai::ai_move;
+pub use authority::Authority;
 pub use contract::{contract_fingerprint, help, manifest, manual, ABI_VERSION};
 pub use hash::Fnv1a64;
-pub use state::{Event, EventLog, Intent, Move, Outcome, Phase, RejectReason, State, MAX_EVENTS};
-pub use wire::{parse_intent, write_event_json, ParseError};
+pub use journal::{EventJournal, JournalEntry, JOURNAL_CAP};
+pub use state::{
+    Event, EventLog, Intent, Level, Move, Outcome, Phase, RejectReason, State, MAX_EVENTS,
+};
+pub use wire::{parse_event, parse_intent, write_event_json, write_journal_line, ParseError};
