@@ -29,6 +29,12 @@ cargo run -p umpire-cli -- --scenario scenarios/negative.jsonl --journal --level
 
 Expected for `basic`: hash `0x48f2082f6ae60e09`.
 
+## Validation (current)
+
+- `cargo test` — 44 core tests, 1 CLI golden, 4 journal tests.
+- `./scripts/conformance.sh` — **26/26** checks across native, wasm/Node, Python,
+  replay, entangled/diverging, negative transcripts, snapshots, and the journal.
+
 ## Architecture
 
 ```text
