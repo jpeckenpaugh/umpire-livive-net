@@ -47,12 +47,16 @@ the oracle.
 
 ## CLI
 
+`--journal` writes to **stderr**; stdout stays the canonical event stream.
+`--level` filters the journal.
+
 ```sh
-# Full journal after a run (events first, then journal)
+# Events on stdout, journal on stderr
 ./target/debug/umpire-cli --scenario scenarios/basic.jsonl --journal
 
-# Only warnings (rejections)
-./target/debug/umpire-cli --scenario scenarios/negative.jsonl --journal --level warn
+# Only warnings, saved separately while stdout remains the oracle
+./target/debug/umpire-cli --scenario scenarios/negative.jsonl --journal --level warn \
+    2> journal.txt
 ```
 
 ```text
@@ -81,8 +85,9 @@ console.log(u.journalLen(), u.journalDropped());
 ```
 
 `node clients/js/run.mjs --scenario <file> --journal` does the same for a whole
-transcript. The browser's **Journal** button dumps the same lines and prefixes
-live events with `[info]`/`[warn]`.
+transcript: canonical events go to stdout, the `RPS_HASH` trailer and journal
+wrapper lines go to stderr. The browser's journal panel and **Journal** button
+show the same lines and color events by level.
 
 ## Snapshot v2
 

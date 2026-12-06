@@ -5,7 +5,7 @@
 // and the Python host over the same transcripts and checks that every client
 // agrees with the core-produced goldens.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -238,6 +238,39 @@ async function main() {
     assert(umpire.journalDropped() === 8, `dropped ${umpire.journalDropped()}`);
     const first = JSON.parse(umpire.journal()[0]);
     assert(first.seq === 8, `first seq ${first.seq}`);
+  });
+
+  check("streams: CLI --json stdout stays pure with --journal on stderr", () => {
+    const scenario = resolve(SCENARIOS, "basic.jsonl");
+    const result = spawnSync(
+      CLI,
+      ["--scenario", scenario, "--json", "--journal"],
+      { encoding: "utf8" },
+    );
+    assert(result.status === 0, `exit ${result.status}`);
+    assert(
+      result.stdout === read(resolve(EXPECTED, "basic.events")),
+      "stdout was contaminated by journal output",
+    );
+    assert(result.stderr.includes('"seq":0'), "journal missing from stderr");
+    assert(result.stderr.includes('"level":"info"'), "labels missing from stderr");
+  });
+
+  check("streams: Node run.mjs stdout is the oracle; hash on stderr", () => {
+    const run = resolve(ROOT, "clients/js/run.mjs");
+    const scenario = resolve(SCENARIOS, "basic.jsonl");
+    const result = spawnSync("node", [run, "--scenario", scenario], {
+      encoding: "utf8",
+    });
+    assert(result.status === 0, `exit ${result.status}`);
+    assert(
+      result.stdout === read(resolve(EXPECTED, "basic.events")),
+      "stdout differs from the oracle",
+    );
+    assert(
+      result.stderr.trim() === "RPS_HASH 0x48f2082f6ae60e09",
+      `unexpected stderr: ${result.stderr.trim()}`,
+    );
   });
 
   check("M5: malformed snapshot is rejected, state survives", () => {

@@ -3,7 +3,8 @@
 
 RPS-0 is a subprocess adapter over the native CLI (stdlib only; no wasmtime).
 It replays a scenario with `umpire-cli --scenario <file> --json`, forwards the
-canonical event JSONL, and optionally compares it byte-for-byte against an
+canonical event JSONL on stdout, forwards the CLI's stderr (hash trailer and
+optional journal), and optionally compares stdout byte-for-byte against an
 oracle file.
 
 Rules live in the Rust authority. This script never interprets game state.
@@ -44,7 +45,7 @@ def parse_args(argv):
     parser.add_argument(
         "--journal",
         action="store_true",
-        help="pass --journal through to the CLI (print journal wrapper lines)",
+        help="pass --journal through to the CLI (journal wrapper lines on stderr)",
     )
     parser.add_argument(
         "--level",
@@ -71,23 +72,6 @@ def build_command(args):
     if args.level:
         cmd.extend(["--level", args.level])
     return cmd
-
-
-def split_events(output):
-    """Return the event JSONL prefix of `output`.
-
-    With --journal the CLI appends wrapper lines (`{"seq":...}`) after the
-    canonical event stream. Oracle comparison only covers the event prefix so
-    `--expected` keeps working alongside `--journal`.
-    """
-    marker = b'{"seq":'
-    if not output.startswith(marker):
-        index = output.find(b"\n" + marker)
-        if index >= 0:
-            return output[: index + 1]
-    else:
-        return b""
-    return output
 
 
 def extract_hash(data):
@@ -151,8 +135,7 @@ def main(argv=None):
         sys.stderr.write("run.py: note: CLI reported rejected intent(s) (status 3)\n")
 
     output = completed.stdout
-    event_output = split_events(output) if args.journal else output
-    actual_hash = extract_hash(event_output)
+    actual_hash = extract_hash(output)
 
     if output and not output.endswith(b"\n"):
         sys.stderr.write("run.py: warning: CLI output does not end with a newline\n")
@@ -165,8 +148,10 @@ def main(argv=None):
             sys.stderr.write(f"run.py: cannot read expected file {expected_path}: {exc}\n")
             return 2
 
-        if event_output != expected:
-            offset = first_difference(event_output, expected)
+        # stdout is the pure canonical stream; stderr (journal and hash
+        # trailer) is intentionally ignored for oracle comparison.
+        if output != expected:
+            offset = first_difference(output, expected)
             sys.stderr.write(
                 f"run.py: event stream differs from {expected_path} "
                 f"(first difference at byte {offset})\n"

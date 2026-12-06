@@ -259,11 +259,17 @@ impl Runner {
         self.emit_event(event);
     }
 
-    /// Print every retained journal entry (oldest -> newest) as a wrapper line,
-    /// optionally filtered to a single level. The journal is never hashed.
+    /// Print every retained journal entry (oldest -> newest) as a wrapper line
+    /// to **stderr**, optionally filtered to a single level. The journal is
+    /// observer-only introspection: stdout always stays the pure canonical
+    /// event stream, so a JSONL consumer can pipe it without stripping lines.
+    /// The journal is never hashed.
     fn print_journal(&self, level: Option<Level>) {
-        let stdout = std::io::stdout();
-        let mut out = stdout.lock();
+        // Flush any buffered canonical output first so an interactive terminal
+        // still shows stdout before the journal tails it.
+        let _ = std::io::stdout().flush();
+        let stderr = std::io::stderr();
+        let mut out = stderr.lock();
         let mut buf = [0u8; 512];
         for entry in self.authority.journal().iter() {
             if let Some(wanted) = level {
@@ -273,9 +279,10 @@ impl Runner {
             }
             let len = write_journal_line(&mut buf, entry)
                 .unwrap_or_else(|| usage_error("journal line did not fit in 512 bytes"));
-            out.write_all(&buf[..len]).expect("write stdout");
-            out.write_all(b"\n").expect("write stdout");
+            out.write_all(&buf[..len]).expect("write stderr");
+            out.write_all(b"\n").expect("write stderr");
         }
+        out.flush().expect("flush stderr");
     }
 
     fn process_line(&mut self, line: &[u8]) {

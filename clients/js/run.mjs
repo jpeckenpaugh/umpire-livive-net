@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 // UMPIRE RPS-0 Node host. Replays a JSONL intent transcript through the wasm
-// authority and prints the canonical event JSONL, then the match commitment.
+// authority and prints the canonical event JSONL on stdout.
+//
+// stdout is always the pure canonical event stream (the oracle). The
+// `RPS_HASH` trailer and optional `--journal` wrapper lines go to stderr, so a
+// JSONL consumer can pipe stdout without stripping introspection lines.
 //
 // Rules live in `umpire-core`. This file only frames input and output.
 
@@ -19,7 +23,7 @@ function usage() {
     "usage: node clients/js/run.mjs [--wasm <path>] [--scenario <file.jsonl>] [--journal]",
     `  --wasm      default ${DEFAULT_WASM}`,
     `  --scenario  default ${DEFAULT_SCENARIO}`,
-    "  --journal   also print the retained journal wrapper lines",
+    "  --journal   also print the retained journal wrapper lines to stderr",
   ].join("\n");
 }
 
@@ -97,12 +101,15 @@ export async function runFile({ wasm = DEFAULT_WASM, scenario = DEFAULT_SCENARIO
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const { events, hash, journal } = await runFile(opts);
+  // stdout: canonical events only, byte-identical to the oracle.
   const out = events.map((line) => line + "\n").join("");
   process.stdout.write(out);
+
+  // stderr: optional journal (oldest -> newest), then the hash trailer.
   if (opts.journal) {
-    process.stdout.write(journal.map((line) => line + "\n").join(""));
+    process.stderr.write(journal.map((line) => line + "\n").join(""));
   }
-  process.stdout.write(`RPS_HASH ${hash}\n`);
+  process.stderr.write(`RPS_HASH ${hash}\n`);
 }
 
 const invokedDirectly =

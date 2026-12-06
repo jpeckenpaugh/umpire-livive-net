@@ -2,10 +2,18 @@
 //
 // Loads `./umpire.wasm` and maps R/P/S/Q to intents. All rules, event encoding,
 // and hashing live in the wasm authority; this file only paints the results.
+//
+// Stream convention (mirrors the CLI): the main screen shows canonical event
+// JSON only. The journal — `seq`/`level`/`event` wrapper lines — lives in a
+// dedicated panel fed by `umpire_journal()` after every authority change.
 
 const screen = document.getElementById("screen");
 const status = document.getElementById("status");
 const seedInput = document.getElementById("seed");
+const journalPanel = document.getElementById("journal-panel");
+const journalList = document.getElementById("journal-list");
+const journalMeta = document.getElementById("journal-meta");
+const snapshotOut = document.getElementById("snapshot-out");
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const encoder = new TextEncoder();
@@ -25,6 +33,7 @@ function paint() {
   screen.scrollTop = screen.scrollHeight;
 }
 
+/** Append canonical event lines to the main screen only. */
 function push(line) {
   lines.push(line);
   paint();
@@ -57,25 +66,63 @@ function submit(intentLine) {
   if (!text.endsWith("\n")) {
     throw new Error("authority output was not newline-terminated");
   }
-  push(`> ${intentLine}`);
   for (const eventLine of text.slice(0, -1).split("\n")) {
-    push(`${levelLabel(eventLine)} ${eventLine}`);
+    push(eventLine);
   }
+  refreshJournal();
 }
 
-/** Derive the journal level label for one canonical event line. */
-function levelLabel(eventLine) {
+function journalLines() {
+  const code = umpire.umpire_journal();
+  if (code < 0) throw new Error(`journal failed with code ${code}`);
+  const text = outText(code);
+  if (text.length === 0) return [];
+  return text.slice(0, -1).split("\n");
+}
+
+/** Repaint the journal panel from the authority's retained ring. */
+function refreshJournal() {
+  const retained = umpire.umpire_journal_len();
+  const dropped = umpire.umpire_journal_dropped();
+  journalMeta.textContent = `${retained} retained · ${dropped} dropped`;
+
+  let entries;
   try {
-    return JSON.parse(eventLine).event === "rejected" ? "[warn]" : "[info]";
-  } catch {
-    return "[info]";
+    entries = journalLines().map((line) => JSON.parse(line));
+  } catch (err) {
+    journalList.textContent = `journal is not JSONL: ${err.message}`;
+    return;
   }
-}
 
-function doc(kind) {
-  const code = umpire.umpire_doc(kind);
-  if (code < 0) throw new Error(`doc(${kind}) failed with code ${code}`);
-  return outText(code);
+  journalList.replaceChildren();
+  if (entries.length === 0) {
+    const empty = document.createElement("li");
+    empty.id = "journal-empty";
+    empty.textContent = "(empty)";
+    journalList.append(empty);
+    return;
+  }
+
+  for (const entry of entries) {
+    const row = document.createElement("li");
+    row.className = entry.level;
+
+    const seq = document.createElement("span");
+    seq.className = "seq";
+    seq.textContent = String(entry.seq);
+
+    const level = document.createElement("span");
+    level.className = "level";
+    level.textContent = entry.level;
+
+    const event = document.createElement("span");
+    event.className = "event";
+    event.textContent = JSON.stringify(entry.event);
+
+    row.append(seq, level, event);
+    journalList.append(row);
+  }
+  journalList.scrollTop = journalList.scrollHeight;
 }
 
 function fingerprintHex() {
@@ -86,6 +133,8 @@ function fingerprintHex() {
 
 function newMatch() {
   const seed = seedInput.value.trim() || "42";
+  lines = [];
+  paint();
   submit(`{"intent":"new_match","seed":${seed},"rounds":5}`);
   setStatus(`match started (seed ${seed})`);
 }
@@ -97,33 +146,32 @@ function play(move) {
 
 function reset() {
   umpire.umpire_reset();
-  push("--- reset ---");
+  // A reset emits no events; start a clean canonical screen.
+  lines = [];
+  paint();
+  refreshJournal();
   setStatus("authority reset to idle");
 }
 
 function showSnapshot() {
   const code = umpire.umpire_snapshot();
   if (code < 0) throw new Error(`snapshot failed with code ${code}`);
-  push(`# snapshot ${outText(code)}`);
-  setStatus("snapshot written to transcript");
+  snapshotOut.textContent = outText(code);
+  snapshotOut.hidden = false;
+  refreshJournal();
+  setStatus("snapshot written to the journal panel");
 }
 
-function showJournal() {
-  const code = umpire.umpire_journal();
-  if (code < 0) throw new Error(`journal failed with code ${code}`);
-  const text = outText(code);
-  push("# journal");
-  if (text.length === 0) {
-    push("(empty)");
-  } else {
-    for (const line of text.slice(0, -1).split("\n")) {
-      push(line);
-    }
-  }
-  setStatus(
-    `journal: ${umpire.umpire_journal_len()} retained, ` +
-      `${umpire.umpire_journal_dropped()} dropped`,
-  );
+function toggleJournal() {
+  journalPanel.hidden = !journalPanel.hidden;
+  if (!journalPanel.hidden) refreshJournal();
+  setStatus(journalPanel.hidden ? "journal hidden" : "journal shown");
+}
+
+function clearJournal() {
+  umpire.umpire_journal_clear();
+  refreshJournal();
+  setStatus("journal cleared (game state untouched)");
 }
 
 function bind() {
@@ -137,7 +185,10 @@ function bind() {
     guard(showSnapshot);
   });
   document.getElementById("journal").addEventListener("click", () => {
-    guard(showJournal);
+    guard(toggleJournal);
+  });
+  document.getElementById("journal-clear").addEventListener("click", () => {
+    guard(clearJournal);
   });
 
   window.addEventListener("keydown", (event) => {
@@ -186,22 +237,20 @@ async function boot() {
     provenance = "(no provenance export)";
   }
 
-  push(`# umpire.wasm ABI ${umpire.umpire_abi_version()}`);
-  push(`# fingerprint ${fingerprintHex()}`);
-  push(`# provenance ${provenance}`);
-  push("");
-  push(doc(0).trimEnd());
-  push("");
-  push("# press R/P/S to play, Q to reset, or start a new match above");
-
-  setStatus("ready");
+  document.title = `UMPIRE RPS-0 · ABI ${umpire.umpire_abi_version()}`;
+  document.body.dataset.provenance = provenance;
+  setStatus(
+    `ready — ABI ${umpire.umpire_abi_version()} · fingerprint ${fingerprintHex()}`,
+  );
   bind();
   newMatch();
 }
 
 boot().catch((err) => {
-  setStatus(err.message, true);
-  push(`# boot failed: ${err.message}`);
-  push("# build: cargo build -p umpire-wasm --release --target wasm32-unknown-unknown");
-  push("# copy: cp target/wasm32-unknown-unknown/release/umpire_wasm.wasm web/");
+  setStatus(
+    `${err.message} — build with cargo build -p umpire-wasm --release ` +
+      `--target wasm32-unknown-unknown and copy the wasm into web/`,
+    true,
+  );
+  console.error(err);
 });

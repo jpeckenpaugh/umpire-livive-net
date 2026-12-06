@@ -241,10 +241,14 @@ ROUND 1 YOU R AI P RESULT LOSS SCORE 0-1-0
 RPS_END W 1 L 3 D 1 HASH 0x<hash>
 ```
 
-`--json` prints only the canonical event JSONL (the oracle). `--journal`
-prints the journal wrapper lines from §3. `--level <info|warn|diag>` filters
-`--journal` output. `--fingerprint` prints the contract fingerprint. Human text
-is secondary and never used for conformance.
+`--json` writes only canonical event JSONL to **stdout** (the oracle).
+`--journal` writes journal wrapper lines to **stderr**, so a JSONL consumer can
+pipe stdout without stripping introspection lines; `--level <info|warn|diag>`
+filters them. Node `run.mjs` mirrors this: canonical events on stdout, the
+`RPS_HASH` trailer and optional journal on stderr. Hosts that render a
+transcript (browser) put the journal in a separate panel. `--fingerprint`
+prints the contract fingerprint. Human text is secondary and never used for
+conformance.
 
 ## 8. Golden scenarios
 
@@ -269,9 +273,10 @@ Required scenarios: `basic`, `entangled_a`, `entangled_b` (same seed/moves as
 | journal matches emitted events, survives snapshot/restore | PM |
 | entangled agree / diverging differ / negative rejected | PM |
 
-Run the whole matrix with `./scripts/conformance.sh` (26 checks: fingerprint,
+Run the whole matrix with `./scripts/conformance.sh` (28 checks: fingerprint,
 generated docs, per-scenario native/wasm/Python parity, entangled/diverging,
-rejections, snapshot replay, journal parity/labels/hash-independence/ring).
+rejections, snapshot replay, journal parity/labels/hash-independence/ring, and
+pure stdout streams).
 
 Note: `OutOfTurn` is a defensive invariant. Rounds resolve atomically, so a
 second `play_move` through the wire is simply the next round's move; the path

@@ -58,6 +58,15 @@
       #status.error {
         color: #bf616a;
       }
+      .layout {
+        display: flex;
+        gap: 0.75rem;
+        align-items: stretch;
+      }
+      .main {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
       pre {
         margin: 0;
         padding: 0.75rem;
@@ -68,6 +77,99 @@
         border: 1px solid #2e3440;
         border-radius: 3px;
         white-space: pre-wrap;
+      }
+      #journal-panel {
+        flex: 0 0 26rem;
+        max-width: 45vw;
+        display: flex;
+        flex-direction: column;
+        background: #0d0f13;
+        border: 1px solid #2e3440;
+        border-radius: 3px;
+        overflow: hidden;
+      }
+      #journal-panel[hidden] {
+        display: none;
+      }
+      .panel-head {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.4rem 0.6rem;
+        background: #1b1e26;
+        border-bottom: 1px solid #2e3440;
+      }
+      .panel-head .title {
+        color: #8fbcbb;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        font-size: 0.85rem;
+      }
+      #journal-meta {
+        color: #6b7280;
+        font-size: 0.8rem;
+        margin-left: auto;
+      }
+      .panel-head button {
+        padding: 0.15rem 0.45rem;
+        font-size: 0.8rem;
+      }
+      #journal-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        overflow: auto;
+        max-height: 70vh;
+        min-height: 16rem;
+      }
+      #journal-list li {
+        display: grid;
+        grid-template-columns: 3.5rem 3.5rem 1fr;
+        gap: 0.5rem;
+        padding: 0.15rem 0.6rem;
+        border-bottom: 1px solid #191c22;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      #journal-list li.warn {
+        background: #2b1d21;
+        color: #e5a3a3;
+      }
+      #journal-list li.diag {
+        color: #8fa1b3;
+      }
+      #journal-list .seq {
+        color: #6b7280;
+        text-align: right;
+      }
+      #journal-list .level {
+        text-transform: uppercase;
+        font-size: 0.75rem;
+        letter-spacing: 0.04em;
+      }
+      #journal-list li.warn .level {
+        color: #bf616a;
+      }
+      #journal-list li.info .level {
+        color: #a3be8c;
+      }
+      #journal-list li.diag .level {
+        color: #81a1c1;
+      }
+      #journal-empty {
+        color: #6b7280;
+        padding: 0.5rem 0.6rem;
+      }
+      #snapshot-out {
+        border: 0;
+        border-top: 1px solid #2e3440;
+        border-radius: 0;
+        min-height: 0;
+        max-height: 12rem;
+        font-size: 0.8rem;
+      }
+      #snapshot-out[hidden] {
+        display: none;
       }
       .keys {
         color: #6b7280;
@@ -86,8 +188,21 @@
       <button id="journal" type="button">Journal</button>
     </div>
     <div id="status">loading umpire.wasm…</div>
-    <pre id="screen" aria-live="polite"></pre>
-    <div class="keys">keys: R rock · P paper · S scissors · Q reset</div>
+    <div class="layout">
+      <section class="main">
+        <pre id="screen" aria-live="polite"></pre>
+        <div class="keys">keys: R rock · P paper · S scissors · Q reset</div>
+      </section>
+      <aside id="journal-panel" aria-label="Event journal" hidden>
+        <div class="panel-head">
+          <span class="title">Journal</span>
+          <span id="journal-meta">0 retained · 0 dropped</span>
+          <button id="journal-clear" type="button">Clear</button>
+        </div>
+        <ol id="journal-list"></ol>
+        <pre id="snapshot-out" aria-label="Snapshot" hidden></pre>
+      </aside>
+    </div>
     <script type="module" src="./app.js"></script>
   </body>
 </html>
