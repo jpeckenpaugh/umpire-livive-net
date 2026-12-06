@@ -1,7 +1,8 @@
 # UMPIRE — RPS-0 design
 
 **UMPIRE** — *Unified Model for Playable Intent, Replay, and Evaluation*.
-**Status:** design/proposal for the first proof of concept. No implementation yet.
+**Status:** RPS-0 implemented. The design below is the shipped shape; see
+`docs/ABI.md` for the frozen interface and `README.md` for commands.
 **Scope:** a deterministic five-round Rock/Paper/Scissors authority, its contract,
 manual, provenance, and thin clients.
 

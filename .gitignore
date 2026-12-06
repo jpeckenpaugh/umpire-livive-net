@@ -1,2 +1,5 @@
 /target
 **/*.rs.bk
+__pycache__/
+/web/umpire.wasm
+/clients/js/umpire.wasm

@@ -1,0 +1,17 @@
+{"event":"match_started","seed":8,"rounds":5}
+{"event":"move_accepted","round":1,"move":"S"}
+{"event":"ai_moved","round":1,"move":"P"}
+{"event":"round_resolved","round":1,"result":"WIN","wins":1,"losses":0,"draws":0}
+{"event":"move_accepted","round":2,"move":"S"}
+{"event":"ai_moved","round":2,"move":"R"}
+{"event":"round_resolved","round":2,"result":"LOSS","wins":1,"losses":1,"draws":0}
+{"event":"move_accepted","round":3,"move":"P"}
+{"event":"ai_moved","round":3,"move":"R"}
+{"event":"round_resolved","round":3,"result":"WIN","wins":2,"losses":1,"draws":0}
+{"event":"move_accepted","round":4,"move":"R"}
+{"event":"ai_moved","round":4,"move":"P"}
+{"event":"round_resolved","round":4,"result":"LOSS","wins":2,"losses":2,"draws":0}
+{"event":"move_accepted","round":5,"move":"R"}
+{"event":"ai_moved","round":5,"move":"P"}
+{"event":"round_resolved","round":5,"result":"LOSS","wins":2,"losses":3,"draws":0}
+{"event":"match_over","wins":2,"losses":3,"draws":0,"hash":"0x2308dc70f50f7172"}

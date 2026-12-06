@@ -147,6 +147,8 @@ All buffers are static; no allocator, no imports. Pointers are wasm32 offsets.
 | `umpire_doc(kind: u32) -> i32` | 0 manifest, 1 help, 2 manual; returns bytes |
 | `umpire_snapshot() -> i32` | write snapshot JSON to output; returns bytes |
 | `umpire_restore(len: u32) -> i32` | restore snapshot from input; 0 ok, negative error |
+| `umpire_provenance() -> *const u8` | build provenance string pointer |
+| `umpire_provenance_len() -> u32` | build provenance byte length |
 
 `umpire_submit` output is the event JSONL for that intent (zero or more lines,
 newline-terminated). Parse errors produce a `rejected` event line at the
@@ -166,8 +168,9 @@ ROUND 1 YOU R AI P RESULT LOSS SCORE 0-1-0
 RPS_END W 1 L 3 D 1 HASH 0x<hash>
 ```
 
-`--json` prints only the canonical event JSONL (the oracle). Human text is
-secondary and never used for conformance.
+`--json` prints only the canonical event JSONL (the oracle). `--fingerprint`
+prints the contract fingerprint. Human text is secondary and never used for
+conformance.
 
 ## 8. Golden scenarios
 
@@ -189,3 +192,7 @@ Required scenarios: `basic`, `entangled_a`, `entangled_b` (same seed/moves as
 | browser same hash as native | C |
 | Python and shell clients same hash | B/C |
 | entangled agree / diverging differ / negative rejected | PM |
+
+Run the whole matrix with `./scripts/conformance.sh` (22 checks: fingerprint,
+generated docs, per-scenario native/wasm/Python parity, entangled/diverging,
+rejections, snapshot replay, malformed snapshot).

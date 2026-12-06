@@ -1,0 +1,9 @@
+{"intent":"play_move","move":"R"}
+{"intent":"new_match","seed":13,"rounds":5}
+{"intent":"play_move","move":"X"}
+{"intent":"play_move","move":"R"}
+{"intent":"play_move","move":"R"}
+{"intent":"play_move","move":"S"}
+{"intent":"play_move","move":"P"}
+{"intent":"play_move","move":"R"}
+{"intent":"play_move","move":"P"}

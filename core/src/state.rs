@@ -93,9 +93,18 @@ pub enum Intent {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
-    MatchStarted { seed: u64, rounds: u8 },
-    MoveAccepted { round: u8, mv: Move },
-    AiMoved { round: u8, mv: Move },
+    MatchStarted {
+        seed: u64,
+        rounds: u8,
+    },
+    MoveAccepted {
+        round: u8,
+        mv: Move,
+    },
+    AiMoved {
+        round: u8,
+        mv: Move,
+    },
     RoundResolved {
         round: u8,
         outcome: Outcome,
@@ -109,7 +118,9 @@ pub enum Event {
         draws: u8,
         hash: u64,
     },
-    Rejected { reason: RejectReason },
+    Rejected {
+        reason: RejectReason,
+    },
 }
 
 impl Event {
@@ -119,10 +130,7 @@ impl Event {
     }
 
     pub fn is_committed(self) -> bool {
-        !matches!(
-            self,
-            Event::Rejected { .. } | Event::MatchOver { .. }
-        )
+        !matches!(self, Event::Rejected { .. } | Event::MatchOver { .. })
     }
 }
 
@@ -489,10 +497,7 @@ mod tests {
             assert_eq!(log.len(), 1);
         }
 
-        state.apply(Intent::NewMatch {
-            seed: 5,
-            rounds: 5,
-        });
+        state.apply(Intent::NewMatch { seed: 5, rounds: 5 });
 
         for rounds in [0u8, 10] {
             let before = state;
@@ -590,10 +595,7 @@ mod tests {
             }
 
             let log = state.apply(Intent::PlayMove { mv: player });
-            assert_eq!(
-                log.get(0),
-                Some(Event::MoveAccepted { round, mv: player })
-            );
+            assert_eq!(log.get(0), Some(Event::MoveAccepted { round, mv: player }));
             assert_eq!(log.get(1), Some(Event::AiMoved { round, mv: ai }));
             assert_eq!(
                 log.get(2),
@@ -605,17 +607,17 @@ mod tests {
                     draws,
                 })
             );
-            assert_eq!((state.wins, state.losses, state.draws), (wins, losses, draws));
+            assert_eq!(
+                (state.wins, state.losses, state.draws),
+                (wins, losses, draws)
+            );
         }
     }
 
     #[test]
     fn match_over_hash_is_commitment_before_match_over() {
         let mut state = State::new();
-        state.apply(Intent::NewMatch {
-            seed: 7,
-            rounds: 5,
-        });
+        state.apply(Intent::NewMatch { seed: 7, rounds: 5 });
 
         for round in 1..=5u8 {
             let log = state.apply(Intent::PlayMove { mv: Move::Paper });
@@ -674,24 +676,12 @@ mod tests {
     #[test]
     fn new_match_reinitialises_from_any_phase() {
         let mut state = State::new();
-        state.apply(Intent::NewMatch {
-            seed: 1,
-            rounds: 3,
-        });
+        state.apply(Intent::NewMatch { seed: 1, rounds: 3 });
         state.apply(Intent::PlayMove { mv: Move::Rock });
         state.apply(Intent::PlayMove { mv: Move::Paper });
 
-        let log = state.apply(Intent::NewMatch {
-            seed: 2,
-            rounds: 2,
-        });
-        assert_eq!(
-            log.get(0),
-            Some(Event::MatchStarted {
-                seed: 2,
-                rounds: 2
-            })
-        );
+        let log = state.apply(Intent::NewMatch { seed: 2, rounds: 2 });
+        assert_eq!(log.get(0), Some(Event::MatchStarted { seed: 2, rounds: 2 }));
         assert_eq!(state.phase, Phase::Playing);
         assert_eq!(state.round, 1);
         assert_eq!(state.rounds, 2);

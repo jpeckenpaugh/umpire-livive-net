@@ -18,7 +18,5 @@ pub mod wire;
 pub use ai::ai_move;
 pub use contract::{contract_fingerprint, help, manifest, manual, ABI_VERSION};
 pub use hash::Fnv1a64;
-pub use state::{
-    Event, EventLog, Intent, Move, Outcome, Phase, RejectReason, State, MAX_EVENTS,
-};
+pub use state::{Event, EventLog, Intent, Move, Outcome, Phase, RejectReason, State, MAX_EVENTS};
 pub use wire::{parse_intent, write_event_json, ParseError};

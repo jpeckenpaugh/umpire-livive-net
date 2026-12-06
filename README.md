@@ -5,25 +5,57 @@
 A deterministic, contract-first Rock/Paper/Scissors authority in Rust `no_std`.
 The rules own the game; clients only play.
 
-**Status:** RPS-0 design/proposal. No implementation yet.
+**Status:** RPS-0 implemented (M0–M5). One `no_std` core, five clients, one hash.
 
-## Start here
+## Quick start
 
-- [docs/DESIGN.md](docs/DESIGN.md) — RPS-0 architecture, contract, events,
-  deterministic AI, clients, tests, milestones.
-- [docs/CONTEXT.md](docs/CONTEXT.md) — lineage, terms, design rules, and what
-  not to inherit from the surrounding experiments.
+```sh
+# Authority + native host tests
+cargo test
+
+# Human-readable match
+cargo run -p umpire-cli -- --seed 42 --moves R,P,S,R,P
+
+# Canonical JSONL oracle
+cargo run -p umpire-cli -- --scenario scenarios/basic.jsonl --json
+
+# Full conformance matrix (native, wasm/Node, Python, replay, entangle/divergence)
+./scripts/conformance.sh
+```
+
+Expected for `basic`: hash `0x48f2082f6ae60e09`.
+
+## Architecture
+
+```text
+core/        umpire-core   no_std authority: rules, AI, score, replay, hash
+cli/         umpire-cli    native text/JSONL host
+wasm/        umpire-wasm   no_std ABI adapter over static buffers
+web/         browser host  loads umpire.wasm, <pre> screen, R/P/S/Q keys
+clients/js/  Node host     loads umpire.wasm
+clients/py/  Python host   subprocess JSONL over the native CLI
+clients/sh/  shell host    thin CLI wrapper
+scenarios/   intent transcripts (JSONL)
+expected/    oracle events + hash produced by the core
+scripts/     conformance matrix
+```
+
+The authority has no I/O, no wall clock, and no ambient randomness. Clients
+submit `Intent` JSON and render canonical `Event` JSON; they never reimplement
+rules. The contract fingerprint identifies declared shape; build provenance is
+separate. See [`docs/ABI.md`](docs/ABI.md) for the frozen interface.
 
 ## First proof
 
 A five-round deterministic RPS match:
 
-- seeded, coordinate-addressed AI;
+- seeded, coordinate-addressed AI: `splitmix64(seed ^ round ^ purpose) % 3`;
 - pure `no_std` core with fixed-capacity state/events;
 - native, wasm/Node, browser, Python, and shell clients;
-- generated manifest/help/manual/provenance;
-- one golden intent transcript and event hash;
-- entangled and diverging two-client checks.
+- generated manifest/help/manual and build provenance;
+- golden intent transcripts and event hashes;
+- entangled (agree) and diverging (differ) two-client checks;
+- snapshot → reset → restore replays the same hash.
 
 ## Relationship to LodaLiteWeb and lodolite
 
@@ -31,3 +63,11 @@ UMPIRE borrows the self-describing contract pattern from LodaLiteWeb and the
 pure-FSM/observability discipline from lodolite. It does not embed either
 project’s runtime. The authority is `umpire-core`; wasm/native builds and
 browser clients are adapters.
+
+## Start here
+
+- [docs/ABI.md](docs/ABI.md) — frozen RPS-0 interface, wire format, exports.
+- [docs/DESIGN.md](docs/DESIGN.md) — architecture, contract, events, tests,
+  milestones.
+- [docs/CONTEXT.md](docs/CONTEXT.md) — lineage, terms, design rules, and what
+  not to inherit.

@@ -344,9 +344,7 @@ mod tests {
     fn json(event: Event) -> String {
         let mut buf = [0u8; 256];
         let len = write_event_json(&mut buf, event).expect("event fits");
-        core::str::from_utf8(&buf[..len])
-            .expect("utf8")
-            .to_string()
+        core::str::from_utf8(&buf[..len]).expect("utf8").to_string()
     }
 
     fn events(log: crate::state::EventLog) -> Vec<Event> {
@@ -445,16 +443,15 @@ mod tests {
                 mv: crate::state::Move::Rock
             })
         );
-        assert_eq!(
-            parse_intent(br#"{"intent":"reset"}"#),
-            Ok(Intent::Reset)
-        );
+        assert_eq!(parse_intent(br#"{"intent":"reset"}"#), Ok(Intent::Reset));
     }
 
     #[test]
     fn parser_tolerates_whitespace_key_order_and_trailing_newline() {
         assert_eq!(
-            parse_intent(b" \t{ \"rounds\" : 5 ,\n \"intent\" : \"new_match\" , \"seed\" : 42 }\r\n"),
+            parse_intent(
+                b" \t{ \"rounds\" : 5 ,\n \"intent\" : \"new_match\" , \"seed\" : 42 }\r\n"
+            ),
             Ok(Intent::NewMatch {
                 seed: 42,
                 rounds: 5
@@ -548,9 +545,7 @@ mod tests {
             Err(ParseError::Overflow)
         );
         assert_eq!(
-            parse_intent(
-                br#"{"intent":"new_match","seed":1,"rounds":999999999999999999999999}"#
-            ),
+            parse_intent(br#"{"intent":"new_match","seed":1,"rounds":999999999999999999999999}"#),
             Err(ParseError::Overflow)
         );
     }

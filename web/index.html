@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>UMPIRE RPS-0</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        margin: 0;
+        padding: 1.25rem;
+        background: #12141a;
+        color: #d8dee9;
+        font: 14px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      h1 {
+        font-size: 1rem;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #8fbcbb;
+        margin: 0 0 0.75rem;
+      }
+      .bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        align-items: center;
+        margin-bottom: 0.75rem;
+      }
+      .bar input {
+        width: 8rem;
+        padding: 0.3rem 0.45rem;
+        background: #1b1e26;
+        color: inherit;
+        border: 1px solid #3b4252;
+        border-radius: 3px;
+        font: inherit;
+      }
+      button {
+        padding: 0.35rem 0.7rem;
+        background: #2e3440;
+        color: inherit;
+        border: 1px solid #4c566a;
+        border-radius: 3px;
+        font: inherit;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #3b4252;
+      }
+      #status {
+        color: #a3be8c;
+        min-height: 1.45em;
+        margin-bottom: 0.5rem;
+      }
+      #status.error {
+        color: #bf616a;
+      }
+      pre {
+        margin: 0;
+        padding: 0.75rem;
+        min-height: 16rem;
+        max-height: 70vh;
+        overflow: auto;
+        background: #0d0f13;
+        border: 1px solid #2e3440;
+        border-radius: 3px;
+        white-space: pre-wrap;
+      }
+      .keys {
+        color: #6b7280;
+        margin-top: 0.5rem;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>UMPIRE RPS-0</h1>
+    <div class="bar">
+      <label for="seed">seed</label>
+      <input id="seed" value="42" inputmode="numeric" autocomplete="off" />
+      <button id="new-match" type="button">New match</button>
+      <button id="reset" type="button">Reset (Q)</button>
+      <button id="snapshot" type="button">Snapshot</button>
+    </div>
+    <div id="status">loading umpire.wasm…</div>
+    <pre id="screen" aria-live="polite"></pre>
+    <div class="keys">keys: R rock · P paper · S scissors · Q reset</div>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
