@@ -1,0 +1,9 @@
+[package]
+name = "umpire-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "UMPIRE RPS-0 authority: deterministic rules, AI, replay, canonical events."
+
+[lib]
+crate-type = ["rlib"]

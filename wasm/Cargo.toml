@@ -1,0 +1,12 @@
+[package]
+name = "umpire-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "UMPIRE RPS-0 wasm ABI adapter."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+umpire-core = { path = "../core" }
