@@ -1,0 +1,4 @@
+[umpire]
+rounds = 5
+journal_capacity = 32
+default_seed = 1

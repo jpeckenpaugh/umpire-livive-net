@@ -1,3 +1,5 @@
+[![Livive](docs/assets/livive-banner.png)](https://www.livive.net/)
+
 # UMPIRE
 
 **Unified Model for Playable Intent, Replay, and Evaluation.**
@@ -94,3 +96,7 @@ browser clients are adapters.
   milestones.
 - [docs/CONTEXT.md](docs/CONTEXT.md) — lineage, terms, design rules, and what
   not to inherit.
+
+-----
+
+[![Mapped by AI-Atlas](https://getaiatlas.com/api/badge/jpeckenpaugh/umpire-livive-net)](https://getaiatlas.com/projects/jpeckenpaugh/umpire-livive-net)

@@ -1,0 +1,7 @@
+services:
+  umpire:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    stdin_open: true
+    tty: true
